@@ -36,6 +36,8 @@ export default function PrismSettings({ initialHealth }: { initialHealth: Health
   const [repos, setRepos] = useState<RepositoryListItem[]>([]);
   const [notice, setNotice] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [query, setQuery] = useState("");
+  const [page, setPage] = useState(1);
   const [account, setAccount] = useState(initialHealth.accountLogin);
 
   const load = useCallback(async () => {
@@ -71,6 +73,34 @@ export default function PrismSettings({ initialHealth }: { initialHealth: Health
     await refresh();
     setBusy(false);
   }
+
+  async function syncNow() {
+    setBusy(true);
+    setNotice("Syncing pull requests...");
+    let ok = false;
+    let msg: string | null = null;
+    // A backfill advances one bounded step per pass: keep going until every repository is complete (or give up after a few passes).
+    for (let i = 0; i < 10; i++) {
+      const r = await call<{ health: HealthSnapshot }>("/api/prism/sync", { method: "POST" });
+      if (!r.success) {
+        msg = r.message ?? "Sync failed.";
+        break;
+      }
+      ok = true;
+      setHealth(r.health);
+      if (r.health.sync.repositories.every((x) => x.backfillComplete)) break;
+    }
+    setNotice(ok && !msg ? "Sync finished." : msg ?? "Sync failed.");
+    await refresh();
+    setBusy(false);
+  }
+
+  const PAGE_SIZE = 10;
+  const q = query.trim().toLowerCase();
+  const filtered = q ? repos.filter((r) => r.fullName.toLowerCase().includes(q)) : repos;
+  const pages = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE));
+  const cur = Math.min(page, pages);
+  const shown = filtered.slice((cur - 1) * PAGE_SIZE, cur * PAGE_SIZE);
 
   return (
     <div className="space-y-6">
@@ -178,6 +208,9 @@ export default function PrismSettings({ initialHealth }: { initialHealth: Health
             />
             Sync pull requests from GitHub (read-only)
           </label>
+          <button type="button" className={btn} disabled={busy || !health.enabled || !health.sync.enabled} onClick={() => void syncNow()}>
+            Sync now
+          </button>
         </div>
         {!health.installations.some((i) => i.permissionSet === "B") && (
           <p className="mt-2 text-sm text-slate-500">Sync needs the installation to hold the read permissions Pull requests, Checks and Commit statuses. Until an organisation owner approves them in GitHub, it stays off.</p>
@@ -224,8 +257,19 @@ export default function PrismSettings({ initialHealth }: { initialHealth: Health
           Repositories
         </h2>
         <p className="text-sm text-slate-500 mt-1">Discovered repositories are not readable. Onboard the ones PRISM may use: everyone who signs in can then open them.</p>
-        {repos.length === 0 ? (
-          <p className="mt-3 text-sm text-slate-500">No repositories discovered yet.</p>
+        <input
+          type="search"
+          className={`${input} mt-3 w-full sm:w-72`}
+          placeholder="Search repositories"
+          aria-label="Search repositories"
+          value={query}
+          onChange={(e) => {
+            setQuery(e.target.value);
+            setPage(1);
+          }}
+        />
+        {filtered.length === 0 ? (
+          <p className="mt-3 text-sm text-slate-500">{repos.length === 0 ? "No repositories discovered yet." : "No repositories match your search."}</p>
         ) : (
           <div className="mt-3 overflow-x-auto">
             <table className="w-full text-sm">
@@ -240,7 +284,7 @@ export default function PrismSettings({ initialHealth }: { initialHealth: Health
                 </tr>
               </thead>
               <tbody>
-                {repos.map((r) => (
+                {shown.map((r) => (
                   <tr key={r.id} className="border-t border-slate-100">
                     <td className="py-1.5 pr-4">
                       {r.fullName} {r.isPrivate ? "" : "(public)"} {r.isArchived ? "(archived)" : ""}
@@ -263,6 +307,19 @@ export default function PrismSettings({ initialHealth }: { initialHealth: Health
               </tbody>
             </table>
           </div>
+        )}
+        {filtered.length > PAGE_SIZE && (
+          <nav className="mt-3 flex items-center justify-end gap-3 text-sm text-slate-600" aria-label="Repositories pages">
+            <span>
+              Page {cur} of {pages} ({filtered.length} repositories)
+            </span>
+            <button type="button" className={btn} disabled={cur <= 1} onClick={() => setPage(cur - 1)}>
+              Previous
+            </button>
+            <button type="button" className={btn} disabled={cur >= pages} onClick={() => setPage(cur + 1)}>
+              Next
+            </button>
+          </nav>
         )}
       </section>
     </div>

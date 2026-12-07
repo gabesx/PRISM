@@ -2,7 +2,7 @@ import { PrismGithubError } from "../github/errors";
 import { loadDocsAuthConfig, type UserAuthConfig } from "./credentials";
 import { docsInstallation } from "./installation";
 import { markNeedsReconnect, markOk, userToken } from "./connection";
-import { getRawFile, getRepository, getTextFile, getTree, MAX_IMAGE_BYTES, type DocsRepository, type Deps, type RepoTree } from "./github";
+import { getRawFile, getRepository, isSafeRef, listBranches, getTextFile, getTree, MAX_IMAGE_BYTES, type DocsRepository, type Deps, type RepoTree } from "./github";
 import { embeddedImagePaths } from "./references";
 import { imageContentType, isMarkdownPath, safeRepoPath } from "./paths";
 
@@ -74,9 +74,25 @@ export async function withDocs<T>(userId: number, where: "list" | "read", fn: (c
 /** The repository the person asked for, proven readable by them and inside the allowed organisation, on its default branch. */
 const repositoryFor = (c: DocsCtx, repoId: string, deps: Deps = {}): Promise<DocsRepository> => getRepository(c.token, repoId, c.scope.org, deps);
 
-export async function readTree(c: DocsCtx, repoId: string, deps: Deps = {}): Promise<{ repository: DocsRepository; tree: RepoTree }> {
+/** The branch to read: the one asked for (`ref`, which GitHub then checks against this person's access) or the default branch. A malformed ref is not_found. */
+function branchOf(repository: DocsRepository, ref: string | null | undefined): string {
+  if (ref === null || ref === undefined || ref === "") return repository.defaultBranch;
+  if (!isSafeRef(ref)) throw new PrismGithubError("not_found", 404);
+  return ref;
+}
+
+export async function readTree(c: DocsCtx, repoId: string, ref?: string | null, deps: Deps = {}): Promise<{ repository: DocsRepository; branch: string; tree: RepoTree }> {
   const repository = await repositoryFor(c, repoId, deps);
-  return { repository, tree: await getTree(c.token, repository.id, repository.defaultBranch, deps) };
+  const branch = branchOf(repository, ref);
+  return { repository, branch, tree: await getTree(c.token, repository.id, branch, deps) };
+}
+
+/** The branches this person can see for one repository, default first. */
+export async function readBranches(c: DocsCtx, repoId: string, deps: Deps = {}): Promise<{ repository: DocsRepository; branches: string[]; complete: boolean }> {
+  const repository = await repositoryFor(c, repoId, deps);
+  const { branches, complete } = await listBranches(c.token, repository.id, deps);
+  const rest = branches.filter((b) => b !== repository.defaultBranch).sort((a, b) => a.localeCompare(b, undefined, { sensitivity: "base" }));
+  return { repository, branches: [repository.defaultBranch, ...rest], complete };
 }
 
 export type DocsInputError = "bad_path" | "not_markdown" | "not_image";
@@ -88,16 +104,17 @@ export function checkDocPath(path: unknown): { ok: true; path: string } | { ok: 
   return isMarkdownPath(p) ? { ok: true, path: p } : { ok: false, error: "not_markdown" };
 }
 
-export async function readDocument(c: DocsCtx, repoId: string, path: string, deps: Deps = {}): Promise<{ repository: DocsRepository; markdown: string }> {
+export async function readDocument(c: DocsCtx, repoId: string, path: string, ref?: string | null, deps: Deps = {}): Promise<{ repository: DocsRepository; branch: string; markdown: string }> {
   const repository = await repositoryFor(c, repoId, deps);
-  return { repository, markdown: await getTextFile(c.token, repository.id, path, repository.defaultBranch, deps) };
+  const branch = branchOf(repository, ref);
+  return { repository, branch, markdown: await getTextFile(c.token, repository.id, path, branch, deps) };
 }
 
 /** An image is served only when the (authorised) document at `docPath` actually embeds it. */
-export async function readEmbeddedImage(c: DocsCtx, repoId: string, docPath: string, imagePath: string, deps: Deps = {}): Promise<{ bytes: Buffer; contentType: string } | null> {
+export async function readEmbeddedImage(c: DocsCtx, repoId: string, docPath: string, imagePath: string, ref?: string | null, deps: Deps = {}): Promise<{ bytes: Buffer; contentType: string } | null> {
   const contentType = imageContentType(imagePath);
   if (!contentType) return null;
-  const { repository, markdown } = await readDocument(c, repoId, docPath, deps);
+  const { repository, branch, markdown } = await readDocument(c, repoId, docPath, ref, deps);
   if (!embeddedImagePaths(markdown, docPath).has(imagePath)) return null;
-  return { bytes: await getRawFile(c.token, repository.id, imagePath, repository.defaultBranch, MAX_IMAGE_BYTES, deps), contentType };
+  return { bytes: await getRawFile(c.token, repository.id, imagePath, branch, MAX_IMAGE_BYTES, deps), contentType };
 }

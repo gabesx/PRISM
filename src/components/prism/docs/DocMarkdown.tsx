@@ -1,11 +1,13 @@
 import hljs from "highlight.js/lib/common";
-import type { ReactNode } from "react";
+import { isValidElement, type ReactNode } from "react";
 import ReactMarkdown, { type Components } from "react-markdown";
 import rehypeSanitize, { defaultSchema } from "rehype-sanitize";
 import remarkGfm from "remark-gfm";
 import { imageNote, safeLink } from "@/lib/prism/markdownSafety";
 import { imageContentType, isMarkdownPath, resolveTarget } from "@/lib/prism/docs/paths";
 import { createSlugger } from "@/lib/prism/docs/slug";
+import MermaidDiagram from "./MermaidDiagram";
+import { parseCreateTables, type SqlTable } from "@/lib/prism/docs/sqlTables";
 
 // Renders a repository Markdown document (a server component). Same defences as the pull request renderer (raw HTML shown as text, GitHub's
 // sanitize allow-list, safe links only, highlighted code) PLUS what a document needs:
@@ -23,14 +25,36 @@ const schema = {
 type HastNode = { type?: string; value?: string; children?: HastNode[] };
 const textOf = (n: HastNode | undefined): string => (!n ? "" : n.type === "text" ? (n.value ?? "") : (n.children ?? []).map(textOf).join(""));
 
-export function docHref(repoId: string, path: string, fragment = ""): string {
-  return `/prism/docs/${repoId}/${path.split("/").map(encodeURIComponent).join("/")}${fragment ? `#${encodeURIComponent(fragment)}` : ""}`;
+export function docHref(repoId: string, path: string, fragment = "", ref: string | null = null): string {
+  return `/prism/docs/${repoId}/${path.split("/").map(encodeURIComponent).join("/")}${ref ? `?${new URLSearchParams({ ref }).toString()}` : ""}${fragment ? `#${encodeURIComponent(fragment)}` : ""}`;
 }
-function imageSrc(repoId: string, docPath: string, imagePath: string): string {
-  return `/api/prism/docs/image?${new URLSearchParams({ repositoryId: repoId, doc: docPath, path: imagePath }).toString()}`;
+function imageSrc(repoId: string, docPath: string, imagePath: string, ref: string | null): string {
+  return `/api/prism/docs/image?${new URLSearchParams({ repositoryId: repoId, doc: docPath, path: imagePath, ...(ref ? { ref } : {}) }).toString()}`;
 }
 
-export type DocContext = { repoId: string; docPath: string; openable: ReadonlySet<string> };
+export type DocContext = { repoId: string; docPath: string; openable: ReadonlySet<string>; /** The branch being read; null is the default branch. */ ref?: string | null };
+
+const KEY_STYLE = { PK: "bg-amber-400/20 text-amber-200", FK: "bg-sky-400/20 text-sky-200", UK: "bg-violet-400/20 text-violet-200" } as const;
+
+/** A CREATE TABLE as a table card: type, column, key badges. The original SQL stays one click away. */
+function TableCard({ table }: { table: SqlTable }) {
+  return (
+    <table className="w-full min-w-[18rem] max-w-md border-collapse overflow-hidden rounded-lg border border-blue-700/70 bg-slate-950 text-[13px] text-slate-100">
+      <caption className="border-b border-blue-700/70 bg-slate-950 px-3 py-2 text-center text-sm font-semibold uppercase tracking-wide text-white">{table.name}</caption>
+      <tbody>
+        {table.columns.map((c, i) => (
+          <tr key={c.name} className={i % 2 ? "bg-slate-900" : "bg-slate-800/80"}>
+            <td className="whitespace-nowrap px-3 py-1.5 font-mono text-xs text-sky-200">{c.type}</td>
+            <td className="px-3 py-1.5 font-mono text-xs font-medium">{c.name}</td>
+            <td className="w-24 whitespace-nowrap px-3 py-1.5 text-right">
+              {c.keys.map((k) => <span key={k} className={`ml-1 rounded px-1.5 py-0.5 font-mono text-[10px] font-semibold ${KEY_STYLE[k]}`}>{k}</span>)}
+            </td>
+          </tr>
+        ))}
+      </tbody>
+    </table>
+  );
+}
 
 function heading(level: 1 | 2 | 3 | 4 | 5 | 6, slug: (t: string) => string, cls: string): Components["h1"] {
   const Tag = `h${level}` as "h1";
@@ -56,7 +80,7 @@ function docComponents(ctx: DocContext): Components {
       if (t.kind === "anchor") return <a href={`#${encodeURIComponent(t.fragment)}`} className="text-indigo-700 underline hover:text-indigo-900">{children}</a>;
       if (t.kind === "repo") {
         return isMarkdownPath(t.path) && ctx.openable.has(t.path) ? (
-          <a href={docHref(ctx.repoId, t.path, t.fragment)} className="text-indigo-700 underline hover:text-indigo-900">{children}</a>
+          <a href={docHref(ctx.repoId, t.path, t.fragment, ctx.ref ?? null)} className="text-indigo-700 underline hover:text-indigo-900">{children}</a>
         ) : (
           <span>{children}</span>
         );
@@ -72,7 +96,7 @@ function docComponents(ctx: DocContext): Components {
       const t = resolveTarget(ctx.docPath, typeof src === "string" ? src : null);
       if (t.kind === "repo" && imageContentType(t.path)) {
         // eslint-disable-next-line @next/next/no-img-element -- a same-origin, authenticated, private response: the image optimizer must not cache or proxy it
-        return <img src={imageSrc(ctx.repoId, ctx.docPath, t.path)} alt={alt ?? ""} loading="lazy" className="my-3 h-auto max-w-full rounded border border-slate-200" />;
+        return <img src={imageSrc(ctx.repoId, ctx.docPath, t.path, ctx.ref ?? null)} alt={alt ?? ""} loading="lazy" className="my-3 h-auto max-w-full rounded border border-slate-200" />;
       }
       const safe = t.kind === "external" ? safeLink(t.href) : null;
       return (
@@ -94,7 +118,23 @@ function docComponents(ctx: DocContext): Components {
       }
       return <code className="font-mono text-[0.85em]">{children}</code>;
     },
-    pre: ({ children }: { children?: ReactNode }) => <pre className="my-4 overflow-x-auto rounded-lg border border-slate-200 bg-slate-50 p-3">{children}</pre>,
+    pre: ({ children }: { children?: ReactNode }) => {
+      const code = isValidElement(children) ? (children.props as { className?: string; children?: ReactNode }) : null;
+      if (code && /\blanguage-mermaid\b/.test(code.className ?? "")) return <MermaidDiagram source={String(code.children ?? "").replace(/\n$/, "")} />;
+      if (code && /\blanguage-sql\b/.test(code.className ?? "")) {
+        const sql = String(code.children ?? "");
+        const tables = parseCreateTables(sql);
+        if (tables.length) {
+          return (
+            <figure className="my-4 space-y-3">
+              <div className="flex flex-wrap gap-4">{tables.map((t, i) => <TableCard key={`${t.name}-${i}`} table={t} />)}</div>
+              <details className="text-xs text-slate-500"><summary className="cursor-pointer">Show SQL</summary><pre className="mt-2 overflow-x-auto rounded-lg border border-slate-200 bg-slate-50 p-3 font-mono text-[0.85em] text-slate-800">{sql}</pre></details>
+            </figure>
+          );
+        }
+      }
+      return <pre className="my-4 overflow-x-auto rounded-lg border border-slate-200 bg-slate-50 p-3">{children}</pre>;
+    },
     table: ({ children }) => (
       <div className="my-4 overflow-x-auto">
         <table className="min-w-full border-collapse text-[0.95em]">{children}</table>

@@ -74,13 +74,14 @@ vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
   if (!m || !can.includes(m[1])) return j({ message: "Not Found" }, 404);
   const repo = REPOS[m[1]];
   if (!m[2]) return j(repoJson(repo));
+  if (m[2] === "/branches") return j(["feature/x", "main", "dev"].map((name) => ({ name })));
   if (m[2].startsWith("/git/trees/")) return j({ truncated: false, tree: Object.entries(repo.files).map(([path, v]) => ({ path, type: "blob", mode: typeof v === "object" && v.symlink ? "120000" : "100644" })) });
   if (m[2].startsWith("/contents/")) {
     const path = decodeURIComponent(m[2].slice("/contents/".length));
     const v = repo.files[path];
     if (v === undefined) return j({ message: "Not Found" }, 404);
     const text = typeof v === "string" ? v : v.raw;
-    if (String((init.headers as Record<string, string>).Accept).includes("raw")) return new Response(text, { status: 200, headers: { "content-type": "application/vnd.github.raw" } });
+    if (String((init.headers as Record<string, string>).Accept).includes("raw")) return new Response(text, { status: 200, headers: { "content-type": "application/vnd.github.raw+json; charset=utf-8" } });
     return j({ type: typeof v === "object" && v.symlink ? "symlink" : "file", encoding: "base64", size: text.length, content: Buffer.from(text).toString("base64") });
   }
   return j({}, 404);
@@ -92,6 +93,7 @@ const routes: Record<string, () => Promise<Handlers>> = {
   tree: () => import("./tree/route") as Promise<Handlers>,
   document: () => import("./document/route") as Promise<Handlers>,
   image: () => import("./image/route") as Promise<Handlers>,
+  branches: () => import("./branches/route") as Promise<Handlers>,
 };
 const route = (name: string) => routes[name]();
 const call = async (name: string, qs: Record<string, string> = {}) => {
@@ -239,6 +241,27 @@ describe("images", () => {
     expect((await call("image", { repositoryId: "1", doc: "src/main.ts", path: "docs/img/shot.png" })).status).toBe(404); // the "document" must itself be Markdown
     expect((await call("image", { repositoryId: "1", doc: "docs/guide.md", path: "docs/img/shot.png" })).status).toBe(404); // embedded by README, not by the guide
   });
+  it("lists the branches the caller can see (default first) and refuses a repository they cannot read", async () => {
+    as("alice");
+    expect(await (await call("branches", { repositoryId: "1" })).json()).toMatchObject({ defaultBranch: "main", branches: ["main", "dev", "feature/x"], complete: true });
+    as("bob");
+    expect((await call("branches", { repositoryId: "2" })).status).toBe(404);
+  });
+
+  it("reads another branch when ?ref= names one, never sends a malformed ref to GitHub, and defaults to the default branch", async () => {
+    as("alice");
+    log.length = 0;
+    expect((await call("tree", { repositoryId: "1", ref: "feature/x" })).status).toBe(200);
+    expect(log.some((l) => l.endsWith("/git/trees/feature%2Fx"))).toBe(true);
+    log.length = 0;
+    expect((await call("tree", { repositoryId: "1" })).status).toBe(200);
+    expect(log.some((l) => l.endsWith("/git/trees/main"))).toBe(true);
+    log.length = 0;
+    expect((await call("tree", { repositoryId: "1", ref: "a..b" })).status).toBe(404);
+    expect((await call("document", { repositoryId: "1", path: "README.md", ref: "x\\y" })).status).toBe(404);
+    expect(log.some((l) => l.includes("/git/trees/") || l.includes("/contents/"))).toBe(false);
+  });
+
   it("every response of every endpoint is private and uncached", async () => {
     for (const r of [await call("repositories"), await call("tree", { repositoryId: "1" }), await call("document", { repositoryId: "1", path: "README.md" }), await call("tree", { repositoryId: "2" }), await call("tree", { repositoryId: "999" })]) {
       expect(r.headers.get("cache-control")).toBe("private, no-store");
