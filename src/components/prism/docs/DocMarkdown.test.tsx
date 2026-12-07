@@ -63,3 +63,29 @@ describe("DocMarkdown", () => {
     expect(out).not.toContain("<div style");
   });
 });
+
+describe("DocMarkdown SQL tables", () => {
+  it("shows a CREATE TABLE as a table card with key badges, and keeps the SQL behind a details toggle", () => {
+    const out = renderToStaticMarkup(<DocMarkdown markdown={["```sql", "CREATE TABLE events (", "  id UUID PRIMARY KEY,", "  code VARCHAR(6) UNIQUE NOT NULL,", "  title TEXT NOT NULL", ");", "```"].join("\n")} ctx={ctx} />);
+    expect(out).toContain("<caption");
+    expect(out).toContain(">events</caption>");
+    expect(out).toContain("VARCHAR(6)");
+    expect(out).toContain(">PK<");
+    expect(out).toContain(">UK<");
+    expect(out).toContain("<details");
+  });
+  it("leaves other SQL as ordinary highlighted code", () => {
+    const out = renderToStaticMarkup(<DocMarkdown markdown={"```sql\nSELECT 1;\n```"} ctx={ctx} />);
+    expect(out).not.toContain("<caption");
+    expect(out).toContain("hljs");
+  });
+});
+
+describe("DocMarkdown Mermaid", () => {
+  it("renders a mermaid block through the diagram component (placeholder on the server) with its source kept", () => {
+    const out = renderToStaticMarkup(<DocMarkdown markdown={"```mermaid\nsequenceDiagram\n  A->>B: hi\n```"} ctx={ctx} />);
+    expect(out).toContain("Drawing diagram");
+    expect(out).toContain("Show source");
+    expect(out).toContain("A-&gt;&gt;B: hi");
+  });
+});
