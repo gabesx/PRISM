@@ -14,14 +14,13 @@ export type RepositoryListItem = {
   isArchived: boolean;
   status: string;
   installationAccount: string;
-  grantCount: number;
   lastSeenAt: string;
 };
 
 export async function listRepositories(): Promise<RepositoryListItem[]> {
   const rows = await prisma.prismRepository.findMany({
     orderBy: [{ fullName: "asc" }],
-    include: { installation: { select: { accountLogin: true } }, _count: { select: { grants: { where: { revokedAt: null } } } } },
+    include: { installation: { select: { accountLogin: true } } },
   });
   return rows.map((r) => ({
     id: r.id,
@@ -31,7 +30,6 @@ export async function listRepositories(): Promise<RepositoryListItem[]> {
     isArchived: r.isArchived,
     status: r.status,
     installationAccount: r.installation.accountLogin,
-    grantCount: r._count.grants,
     lastSeenAt: r.lastSeenAt.toISOString(),
   }));
 }

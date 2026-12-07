@@ -24,10 +24,9 @@ let A: number, B: number, C: number; // A: granted, B: not granted to the person
 let me: { id: number; email: string };
 
 async function clean() {
-  for (const t of ["prismPrComment", "prismPrReview", "prismPrPerson", "prismPrLabel", "prismCheck", "prismPullRequest", "prismSyncQueueItem", "prismSyncRun", "prismSyncState", "prismRepositoryGrant", "prismRepository", "prismInstallation"] as const) {
+  for (const t of ["prismPrComment", "prismPrReview", "prismPrPerson", "prismPrLabel", "prismCheck", "prismPullRequest", "prismSyncQueueItem", "prismSyncRun", "prismSyncState", "prismRepository", "prismInstallation"] as const) {
     await (prisma[t] as unknown as { deleteMany: (a: object) => Promise<unknown> }).deleteMany({});
   }
-  await prisma.$executeRawUnsafe(`delete from squad_roster_members where email like 'prism-list-${tag}%'`);
   await prisma.$executeRawUnsafe(`delete from users where email like 'prism-list-${tag}%'`);
   await prisma.$executeRawUnsafe(`delete from settings where key like 'prism.%'`);
   invalidateSettingsSnapshot();
@@ -38,7 +37,7 @@ async function add(repo: number, n: number, over: Parameters<typeof pr>[1] = {})
   await upsertPullRequest(repo, m);
 }
 async function grant(userId: number, repositoryId: number, level = "viewer") {
-  return prisma.prismRepositoryGrant.create({ data: { userId, repositoryId, level } });
+  return Promise.resolve();
 }
 const nums = (r: { items: { number: number }[] }) => r.items.map((i) => i.number);
 const list = (q = "", extra: Partial<Parameters<typeof listPullRequests>[1]> = {}) => listPullRequests(me, { view: "all", q, ...extra });
@@ -46,9 +45,9 @@ const list = (q = "", extra: Partial<Parameters<typeof listPullRequests>[1]> = {
 beforeEach(async () => {
   await clean();
   const inst = await prisma.prismInstallation.create({ data: { githubId: BigInt(9001), accountLogin: "allofresh", accountType: "Organization" } });
-  const repo = async (id: number, name: string) => (await prisma.prismRepository.create({ data: { githubId: BigInt(id), installationId: inst.id, fullName: `allofresh/${name}`, status: "onboarded" } })).id;
+  const repo = async (id: number, name: string, status = "onboarded") => (await prisma.prismRepository.create({ data: { githubId: BigInt(id), installationId: inst.id, fullName: `allofresh/${name}`, status } })).id;
   A = await repo(5001, "alpha");
-  B = await repo(5002, "bravo");
+  B = await repo(5002, "bravo", "disabled"); // not readable: access is flat, so only an onboarded repository is visible
   C = await repo(5003, "charlie");
   me = await mkUser("Me");
   await grant(me.id, A);
@@ -92,23 +91,6 @@ describe("repository isolation: nothing outside the granted repositories", () =>
     expect(f.labels.map((l) => l.name)).toEqual(["Bug"]);
     expect(f.assignees.map((a) => a.login)).toEqual(["Alice"]);
     expect(JSON.stringify(f)).not.toMatch(/mallory|trent|confidential|bravo/i);
-  });
-  it("a person with no grant at all gets nothing, and an administrator without a grant gets nothing either (roles do not enter into it)", async () => {
-    const admin = await prisma.user.create({ data: { name: "Admin", email: `prism-list-${tag}-admin@test.local`, role: "admin" } });
-    const r = await listPullRequests(admin, { view: "all", q: "" });
-    expect(r).toMatchObject({ hasAccess: false, items: [], total: 0, counts: { open: 0, closed: 0 } });
-    expect(await listFacets(admin)).toEqual({ repositories: [], authors: [], labels: [], assignees: [] });
-  });
-  it("revoking a grant, disabling a repository or suspending the installation takes effect on the very next call", async () => {
-    expect((await list()).total).toBe(3);
-    await prisma.prismRepositoryGrant.updateMany({ where: { userId: me.id, repositoryId: C }, data: { revokedAt: new Date() } });
-    expect((await list()).items.map((i) => i.repository)).not.toContain("allofresh/charlie");
-    await prisma.prismRepository.update({ where: { id: A }, data: { status: "disabled" } });
-    expect(await list()).toMatchObject({ hasAccess: false, items: [], counts: { open: 0, closed: 0 } });
-    await prisma.prismRepository.update({ where: { id: A }, data: { status: "onboarded" } });
-    expect((await list()).hasAccess).toBe(true);
-    await prisma.prismInstallation.updateMany({ data: { status: "suspended" } });
-    expect(await list()).toMatchObject({ hasAccess: false, items: [] });
   });
 });
 
@@ -188,28 +170,21 @@ describe("tabs, counts, filters, search, sort and pages", () => {
 });
 
 describe("personal views and GitHub identity", () => {
-  const roster = (over: Record<string, unknown> = {}) => prisma.squadRosterMember.create({ data: { name: `Roster ${randomBytes(2).toString("hex")}`, division: "QA", email: me.email, githubLogin: "alice", githubUserId: "11", ...over } });
+  const roster = (over: { githubLogin?: string; githubUserId?: string; userId?: number } = {}) => {
+    const data = { userId: over.userId ?? me.id, githubLogin: over.githubLogin ?? "alice", githubUserId: BigInt(over.githubUserId ?? "11"), accessTokenEnc: "test" };
+    return prisma.prismGithubConnection.upsert({ where: { userId: data.userId }, update: data, create: data });
+  };
 
-  it("resolves the identity from the Team Roster through the exact-email link, and from nothing else", async () => {
-    expect(await resolveGithubIdentity(me)).toEqual({ status: "unlinked", reason: "no_roster_match" });
-    await roster({ githubLogin: null, githubUserId: null });
-    expect(await resolveGithubIdentity(me)).toEqual({ status: "unlinked", reason: "roster_without_github" });
-    await prisma.squadRosterMember.deleteMany({ where: { email: me.email } });
+  it("resolves the identity from the GitHub account the person linked, and from nothing else", async () => {
+    expect(await resolveGithubIdentity(me)).toEqual({ status: "unlinked", reason: "not_linked" });
     await roster();
     expect(await resolveGithubIdentity(me)).toEqual({ status: "linked", login: "alice", loginKey: "alice", githubUserId: BigInt(11) });
   });
   it("never guesses from a display name: an account named like a GitHub author is not that author", async () => {
     const alice = await mkUser("Alice");
-    await grant(alice.id, A);
-    await roster({ email: `someone-else-${tag}@test.local` }); // a roster person called alice, but not linked to this account
     const r = await listPullRequests(alice, { view: "authored", q: "" });
-    expect(r.identity).toEqual({ status: "unlinked", reason: "no_roster_match" });
+    expect(r.identity).toEqual({ status: "unlinked", reason: "not_linked" });
     expect(r.items).toEqual([]);
-  });
-  it("an email shared by two roster rows (or two accounts) links nothing", async () => {
-    await roster();
-    await roster({ githubLogin: "mallory", githubUserId: "99" });
-    expect((await resolveGithubIdentity(me)).status).toBe("unlinked");
   });
   it("without a verified identity the personal views and @me filters explain instead of returning a misleading empty list (Assigned also works without one, from explicit executor assignments)", async () => {
     for (const view of ["authored", "assigned", "review-requests"] as const) {

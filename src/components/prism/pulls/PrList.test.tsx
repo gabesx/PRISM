@@ -63,14 +63,13 @@ describe("PrList", () => {
     expect(html).not.toContain('role="search"');
   });
   it("says why a personal view is empty when the GitHub account is not linked (and shows no list)", () => {
-    const html = render(result({ view: "authored", items: [], identity: { status: "unlinked", reason: "no_roster_match" } }));
+    const html = render(result({ view: "authored", items: [], identity: { status: "unlinked", reason: "not_linked" } }));
     expect(html).toContain("Your GitHub account is not linked.");
-    expect(html).toContain("Team Roster");
+    expect(html).toContain("My GitHub account");
     expect(html).not.toContain('aria-label="Pull requests"');
-    expect(render(result({ view: "authored", items: [], identity: { status: "unlinked", reason: "roster_without_github" } }))).toContain("no GitHub login is set");
   });
   it("the Assigned view keeps its list when the GitHub account is not linked (explicit executor assignments need none) and explains what is left out", () => {
-    const html = render(result({ view: "assigned", items: [item(7)], total: 1, counts: { open: 1, closed: 0 }, identity: { status: "unlinked", reason: "no_roster_match" } }));
+    const html = render(result({ view: "assigned", items: [item(7)], total: 1, counts: { open: 1, closed: 0 }, identity: { status: "unlinked", reason: "not_linked" } }));
     expect(html).toContain("Title 7");
     expect(html).toContain('aria-label="Pull requests"');
     expect(html).toContain("not included while nobody is set as the executor");

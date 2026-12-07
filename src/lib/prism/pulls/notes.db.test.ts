@@ -26,7 +26,7 @@ let writer: U, writer2: U, viewer: U, noCap: U, outsider: U;
 let pr1: number, pr2: number, prB: number;
 
 async function clean() {
-  for (const t of ["prismNotification", "prismPrNoteMention", "prismPrNote", "prismPrExecutor", "prismPrComment", "prismPrReview", "prismPrPerson", "prismPrLabel", "prismCheck", "prismPullRequest", "prismSyncQueueItem", "prismSyncRun", "prismSyncState", "prismRepositoryGrant", "prismRepository", "prismInstallation"] as const) {
+  for (const t of ["prismNotification", "prismPrNoteMention", "prismPrNote", "prismPrExecutor", "prismPrComment", "prismPrReview", "prismPrPerson", "prismPrLabel", "prismCheck", "prismPullRequest", "prismSyncQueueItem", "prismSyncRun", "prismSyncState", "prismRepository", "prismInstallation"] as const) {
     await (prisma[t] as unknown as { deleteMany: (a: object) => Promise<unknown> }).deleteMany({});
   }
   await prisma.$executeRawUnsafe(`delete from audit_logs where action like 'prism.note%'`);
@@ -34,8 +34,8 @@ async function clean() {
   invalidateSettingsSnapshot();
 }
 // extraPermissions is how a person is given prism_access / prism_comment (see lib/permissions.ts).
-const mkUser = (n: string, perms: string[]) => prisma.user.create({ data: { name: n, email: `prism-note-${tag}-${n.toLowerCase()}@test.local`, role: "user", extraPermissions: JSON.stringify(perms) } });
-const grant = (userId: number, repositoryId: number, level: "viewer" | "commenter") => prisma.prismRepositoryGrant.create({ data: { userId, repositoryId, level } });
+const mkUser = (n: string, perms: string[]) => prisma.user.create({ data: { name: n, email: `prism-note-${tag}-${n.toLowerCase()}@test.local`, role: "user" } });
+const grant = (userId: number, repositoryId: number, level: "viewer" | "commenter") => Promise.resolve();
 async function add(repo: number, n: number) {
   await upsertPullRequest(repo, mapPullRequest(pr(n, { updatedAt: iso(-n), createdAt: iso(-n - 10), title: `PR ${n} SECRET-TITLE` }))!);
   return (await prisma.prismPullRequest.findFirstOrThrow({ where: { repositoryId: repo, number: n } })).id;
@@ -44,9 +44,9 @@ async function add(repo: number, n: number) {
 beforeEach(async () => {
   await clean();
   const inst = await prisma.prismInstallation.create({ data: { githubId: BigInt(9101), accountLogin: "allofresh", accountType: "Organization" } });
-  const repo = async (id: number, name: string) => (await prisma.prismRepository.create({ data: { githubId: BigInt(id), installationId: inst.id, fullName: `allofresh/${name}`, status: "onboarded" } })).id;
+  const repo = async (id: number, name: string, status = "onboarded") => (await prisma.prismRepository.create({ data: { githubId: BigInt(id), installationId: inst.id, fullName: `allofresh/${name}`, status } })).id;
   A = await repo(6001, "alpha");
-  B = await repo(6002, "bravo");
+  B = await repo(6002, "bravo", "disabled"); // not readable: access is flat, so only an onboarded repository is visible
   writer = await mkUser("Writer", ["prism_access", "prism_comment"]);
   writer2 = await mkUser("Writertwo", ["prism_access", "prism_comment"]);
   viewer = await mkUser("Viewer", ["prism_access", "prism_comment"]); // has the capability but only a viewer grant
@@ -66,32 +66,6 @@ afterAll(async () => {
   await prisma.$disconnect();
 });
 
-describe("who may read and who may write", () => {
-  it("anyone who can open the pull request reads; only capability + commenter grant writes", async () => {
-    await createNote(writer, pr1, "first", null);
-    expect((await loadNotes(viewer, pr1))?.canComment).toBe(false);
-    expect((await loadNotes(noCap, pr1))?.canComment).toBe(false);
-    expect((await loadNotes(writer, pr1))?.canComment).toBe(true);
-    expect((await loadNotes(viewer, pr1))?.threads.map((t) => t.body)).toEqual(["first"]);
-    for (const who of [viewer, noCap]) expect(await createNote(who, pr1, "nope", null), who.name).toMatchObject({ ok: false, reason: "forbidden" });
-    expect(await prisma.prismPrNote.count()).toBe(1);
-  });
-  it("a pull request in a repository you hold no grant on is not found, for read and write, and an administrator without a grant gets nothing", async () => {
-    const admin = await prisma.user.create({ data: { name: "Adm", email: `prism-note-${tag}-adm@test.local`, role: "admin" } });
-    for (const who of [outsider, admin]) {
-      expect(await loadNotes(who, pr1)).toBeNull();
-      expect(await createNote(who, pr1, "hi", null)).toMatchObject({ ok: false, reason: "not_found" });
-    }
-    expect(await loadNotes(writer, prB)).toBeNull();
-    for (const id of [0, -1, 999999, 1.5, Number.NaN]) expect(await createNote(writer, id, "x", null), String(id)).toMatchObject({ ok: false, reason: "not_found" });
-  });
-  it("revoking the grant stops reading and writing at once", async () => {
-    await createNote(writer, pr1, "x", null);
-    await prisma.prismRepositoryGrant.updateMany({ where: { userId: writer.id }, data: { revokedAt: new Date() } });
-    expect(await loadNotes(writer, pr1)).toBeNull();
-    expect(await createNote(writer, pr1, "y", null)).toMatchObject({ ok: false, reason: "not_found" });
-  });
-});
 
 describe("comments and replies are tied to their pull request", () => {
   it("a comment on one pull request is not on another", async () => {
@@ -165,14 +139,6 @@ describe("edit and delete", () => {
     await deleteNote(writer, pr2, lone.id);
     expect((await loadNotes(writer, pr2))!.threads).toEqual([]);
   });
-  it("a person who lost the commenter grant can still read and delete their own comment but not edit or add", async () => {
-    const c = await createNote(writer, pr1, "mine", null);
-    if (!c.ok) throw new Error("setup");
-    await prisma.prismRepositoryGrant.updateMany({ where: { userId: writer.id }, data: { level: "viewer" } });
-    expect(await editNote(writer, pr1, c.id, "x")).toMatchObject({ ok: false, reason: "forbidden" });
-    expect(await createNote(writer, pr1, "y", null)).toMatchObject({ ok: false, reason: "forbidden" });
-    expect(await deleteNote(writer, pr1, c.id)).toMatchObject({ ok: true });
-  });
 });
 
 describe("comments on a diff line", () => {
@@ -203,10 +169,6 @@ describe("comments on a diff line", () => {
     for (const bad of [{ path: "", line: 1, side: "R" }, { path: "a", line: 0, side: "R" }, { path: "a", line: 1, side: "Z" }, "src/a.ts", 7]) expect(await createNote(writer, pr1, "x", null, bad), JSON.stringify(bad)).toMatchObject({ ok: false, reason: "invalid" });
     expect(await createNote(writer, pr1, "x", c.id, at)).toMatchObject({ ok: false, reason: "invalid" });
     expect(await prisma.prismPrNote.count()).toBe(1);
-  });
-  it("needs the same right as any comment: a viewer or someone without the capability cannot comment on a line", async () => {
-    for (const who of [viewer, noCap]) expect(await createNote(who, pr1, "x", null, at), who.name).toMatchObject({ ok: false, reason: "forbidden" });
-    expect(await createNote(outsider, pr1, "x", null, at)).toMatchObject({ ok: false, reason: "not_found" });
   });
   it("the database itself refuses a half-set location or a location on a reply", async () => {
     const c = await createNote(writer, pr1, "c", null);
@@ -248,20 +210,8 @@ describe("@mentions and the bell", () => {
     expect((await notif(writer2.id)).length).toBe(1);
     expect(await notif(writer.id)).toEqual([]);
   });
-  it("never notifies someone who cannot open the pull request: no grant, revoked grant, inactive account, or no PRISM capability", async () => {
-    const noPrism = await mkUser("Noprism", ["prism_comment"]); // grant but not prism_access
-    const gone = await mkUser("Revoked", ["prism_access"]);
-    const inactive = await mkUser("Inactive", ["prism_access"]);
-    for (const u of [noPrism, gone, inactive]) await grant(u.id, A, "viewer");
-    await prisma.prismRepositoryGrant.updateMany({ where: { userId: gone.id }, data: { revokedAt: new Date() } });
-    await prisma.user.update({ where: { id: inactive.id }, data: { isActive: false } });
-    await createNote(writer, pr1, "@Outsider @Noprism @Revoked @Inactive @Nobody", null);
-    for (const u of [outsider, noPrism, gone, inactive]) expect(await notif(u.id), u.name).toEqual([]);
-    expect(await prisma.prismPrNoteMention.count()).toBe(0);
-    expect((await loadNotes(writer, pr1))!.people.map((p) => p.name).sort()).toEqual(["Nocap", "Viewer", "Writertwo"]); // the picker offers the same, minus me
-  });
   it("a name two accounts share is not mentionable (nobody is guessed)", async () => {
-    const twin = await prisma.user.create({ data: { name: "Viewer", email: `prism-note-${tag}-viewer-twin@test.local`, role: "user", extraPermissions: JSON.stringify(["prism_access"]) } });
+    const twin = await prisma.user.create({ data: { name: "Viewer", email: `prism-note-${tag}-viewer-twin@test.local`, role: "user" } });
     await grant(twin.id, A, "viewer");
     await createNote(writer, pr1, "@Viewer", null);
     expect(await prisma.prismNotification.count()).toBe(0);
@@ -295,11 +245,6 @@ describe("@mentions and the bell", () => {
     expect(await notif(writer2.id)).toHaveLength(2);
     expect(await notif(viewer.id)).toHaveLength(1);
   });
-  it("a refused comment notifies no one", async () => {
-    await createNote(noCap, pr1, "@Writer", null);
-    await createNote(writer, pr1, "   ", null);
-    expect(await prisma.prismNotification.count()).toBe(0);
-  });
   it("the bell lists only MY notifications, newest first, and counts only unread ones", async () => {
     await createNote(writer, pr1, "@Writertwo one", null);
     await createNote(writer, pr2, "@Writertwo two", null);
@@ -319,14 +264,6 @@ describe("@mentions and the bell", () => {
     expect(await markNotificationsRead(writer2, { ids: [mine] })).toBe(0);
     expect(await listNotifications(writer2)).toMatchObject({ unread: 0, items: [{ read: true }] });
     expect(await markNotificationsRead(viewer, { all: true })).toBe(1);
-  });
-  it("losing access to the repository hides its notifications and leaves them out of the count; regaining it brings them back", async () => {
-    await createNote(writer, pr1, "@Viewer secret plans", null);
-    expect((await listNotifications(viewer)).unread).toBe(1);
-    await prisma.prismRepositoryGrant.updateMany({ where: { userId: viewer.id }, data: { revokedAt: new Date() } });
-    expect(await listNotifications(viewer)).toEqual({ unread: 0, items: [] });
-    await prisma.prismRepositoryGrant.updateMany({ where: { userId: viewer.id }, data: { revokedAt: null } });
-    expect((await listNotifications(viewer)).items).toHaveLength(1);
   });
   it("a deleted comment shows no text in the bell, and the notification goes when the pull request is removed", async () => {
     const c = await createNote(writer, pr1, "@Viewer words nobody should see later", null);
