@@ -3,6 +3,7 @@
 import { Bell } from "lucide-react";
 import Link from "next/link";
 import { useCallback, useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import type { NotificationItem, NotificationList } from "@/lib/prism/pulls/notifications";
 import { timeAgo } from "./pulls/format";
 
@@ -24,6 +25,8 @@ export default function NotificationBell({ align = "right" }: { align?: "left" |
   const [gone, setGone] = useState(false);
   const [now, setNow] = useState(0); // when the list was fetched: "x minutes ago" is measured from it, so rendering stays pure
   const box = useRef<HTMLDivElement | null>(null);
+  const panel = useRef<HTMLDivElement | null>(null);
+  const [pos, setPos] = useState<{ top: number; left: number } | null>(null);
 
   const load = useCallback(async () => {
     try {
@@ -52,15 +55,28 @@ export default function NotificationBell({ align = "right" }: { align?: "left" |
 
   useEffect(() => {
     if (!open) return;
-    const away = (e: MouseEvent) => !box.current?.contains(e.target as Node) && setOpen(false);
+    // The panel is portalled to <body> (so no ancestor's overflow or stacking context can clip or cover it) and placed from the button's rectangle.
+    const place = () => {
+      const r = box.current?.getBoundingClientRect();
+      if (!r) return;
+      const w = Math.min(352, window.innerWidth - 32);
+      const left = align === "left" ? r.left : r.right - w;
+      setPos({ top: r.bottom + 8, left: Math.max(16, Math.min(left, window.innerWidth - w - 16)) });
+    };
+    place();
+    window.addEventListener("resize", place);
+    window.addEventListener("scroll", place, true);
+    const away = (e: MouseEvent) => !box.current?.contains(e.target as Node) && !panel.current?.contains(e.target as Node) && setOpen(false);
     const esc = (e: KeyboardEvent) => e.key === "Escape" && setOpen(false);
     document.addEventListener("mousedown", away);
     document.addEventListener("keydown", esc);
     return () => {
+      window.removeEventListener("resize", place);
+      window.removeEventListener("scroll", place, true);
       document.removeEventListener("mousedown", away);
       document.removeEventListener("keydown", esc);
     };
-  }, [open]);
+  }, [open, align]);
 
   if (gone) return null;
   const unread = data?.unread ?? 0;
@@ -85,8 +101,8 @@ export default function NotificationBell({ align = "right" }: { align?: "left" |
           </span>
         )}
       </button>
-      {open && (
-        <div role="region" aria-label="Notifications" className={`absolute ${align === "left" ? "left-0" : "right-0"} z-40 mt-2 w-[22rem] max-w-[calc(100vw-2rem)] overflow-hidden rounded-xl border border-slate-200 bg-white shadow-xl`}>
+      {open && pos && createPortal(
+        <div ref={panel} role="region" aria-label="Notifications" style={{ top: pos.top, left: pos.left }} className="fixed z-[2147483000] w-[22rem] max-w-[calc(100vw-2rem)] overflow-hidden rounded-xl border border-slate-200 bg-white shadow-xl">
           <div className="flex items-center justify-between border-b border-slate-200 px-4 py-2">
             <h2 className="text-sm font-semibold text-slate-900">Notifications</h2>
             <button type="button" onClick={() => void markRead({ all: true })} disabled={unread === 0} className="text-xs font-medium text-indigo-700 hover:underline disabled:text-slate-400 disabled:no-underline">
@@ -113,7 +129,8 @@ export default function NotificationBell({ align = "right" }: { align?: "left" |
               ))}
             </ul>
           )}
-        </div>
+        </div>,
+        document.body,
       )}
     </div>
   );
