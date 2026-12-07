@@ -2,8 +2,9 @@ import { PrismGithubError } from "../github/errors";
 import { loadDocsAuthConfig, type UserAuthConfig } from "./credentials";
 import { docsInstallation } from "./installation";
 import { markNeedsReconnect, markOk, userToken } from "./connection";
-import { getRawFile, getRepository, isSafeRef, listBranches, searchMarkdown, type CodeHit, getTextFile, getTree, MAX_IMAGE_BYTES, type DocsRepository, type Deps, type RepoTree } from "./github";
+import { getLastCommit, getRawFile, getRepository, isSafeRef, listBranches, type LastCommit, searchMarkdown, type CodeHit, getTextFile, getTree, MAX_IMAGE_BYTES, type DocsRepository, type Deps, type RepoTree } from "./github";
 import { embeddedImagePaths } from "./references";
+import { checkDocument, MAX_DOCS, pathSet, type LinkIssue } from "./linkcheck";
 import { fileKind, imageContentType, safeRepoPath, type FileKind } from "./paths";
 
 // The one door GitHub Docs uses for every read: who is asking (their own token), which organisation and installation are allowed (server-side
@@ -85,6 +86,38 @@ export async function readTree(c: DocsCtx, repoId: string, ref?: string | null, 
   const repository = await repositoryFor(c, repoId, deps);
   const branch = branchOf(repository, ref);
   return { repository, branch, tree: await getTree(c.token, repository.id, branch, deps) };
+}
+
+export type LinkCheckResult = { issues: LinkIssue[]; checked: number; total: number; unreadable: number };
+
+/** Read the repository's Markdown (the first MAX_DOCS, a few at a time) with this person's token and report relative links, images and heading links that lead nowhere. */
+export async function checkRepositoryLinks(c: DocsCtx, repoId: string, ref?: string | null, deps: Deps = {}): Promise<LinkCheckResult> {
+  const { repository, branch, tree } = await readTree(c, repoId, ref, deps);
+  const paths = pathSet(tree.entries);
+  const docs = tree.entries.filter((e) => e.openable && e.kind === "markdown").map((e) => e.path).sort();
+  const todo = docs.slice(0, MAX_DOCS);
+  const issues: LinkIssue[] = [];
+  let unreadable = 0;
+  let next = 0;
+  const worker = async () => {
+    for (let i = next++; i < todo.length; i = next++) {
+      try {
+        issues.push(...checkDocument(await getTextFile(c.token, repository.id, todo[i], branch, deps), todo[i], paths));
+      } catch (e) {
+        if (e instanceof PrismGithubError && (e.kind === "unauthorized" || e.kind === "rate_limited")) throw e; // the whole check cannot go on
+        unreadable++;
+      }
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(4, todo.length) }, worker));
+  issues.sort((a, b) => a.doc.localeCompare(b.doc) || (a.line ?? 0) - (b.line ?? 0));
+  return { issues: issues.slice(0, 500), checked: todo.length - unreadable, total: docs.length, unreadable };
+}
+
+/** Who last changed a file, and when (the newest commit that touched it on the branch). */
+export async function readLastCommit(c: DocsCtx, repoId: string, path: string, ref?: string | null, deps: Deps = {}): Promise<LastCommit | null> {
+  const repository = await repositoryFor(c, repoId, deps);
+  return getLastCommit(c.token, repository.id, path, branchOf(repository, ref), deps);
 }
 
 /** Full-text search of one repository's Markdown (default branch), with this person's own token. */

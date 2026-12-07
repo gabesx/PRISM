@@ -20,6 +20,7 @@
     "@prisma/client": "^6.19.3",
     "highlight.js": "^11.12.0",
     "jose": "^6.2.19",
+    "js-yaml": "^5.5.1",
     "katex": "^0.19.1",
     "lucide-react": "^1.87.0",
     "mermaid": "^12.4.1",
