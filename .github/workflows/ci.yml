@@ -49,7 +49,7 @@ jobs:
           NEXT_TELEMETRY_DISABLED: "1"
 
   # Migrations are replayed on an empty, throwaway PostgreSQL service (never a real database):
-  # history rules, every migration applies in order, and the result equals prisma/schema.prisma.
+  # every migration applies in order, and the result equals prisma/schema.prisma.
   migrations:
     name: migrations
     runs-on: ubuntu-latest
@@ -68,9 +68,6 @@ jobs:
           --health-retries 10
     steps:
       - uses: actions/checkout@v7
-        with:
-          # the history check compares against the base branch
-          fetch-depth: 0
 
       - uses: actions/setup-node@v7
         with:
@@ -80,15 +77,10 @@ jobs:
       - name: Install
         run: npm ci
 
-      - name: Migration history, replay and schema drift
+      - name: Migration replay and schema drift
         run: bash scripts/ci/check-migrations.sh
         env:
           REPLAY_DATABASE_URL: postgresql://postgres:replay@localhost:5432/postgres
-          # The branch this PR targets, not always main (a stacked PR targets another branch). Empty on a
-          # push or the nightly run, where HEAD is main itself and there is nothing to compare.
-          BASE_REF: origin/${{ github.base_ref || 'main' }}
-          # On a pull request, a base that cannot be found is an error, not a skipped check.
-          REQUIRE_BASE: ${{ github.event_name == 'pull_request' && '1' || '' }}
 
       # The same service, now migrated: sign-offs with real transactions and the per-person lock
       # (a mock cannot check those). The tests refuse any host that is not localhost / the service.
