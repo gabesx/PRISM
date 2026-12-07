@@ -1,3 +1,4 @@
+import { EmptyState } from "@/components/prism/EmptyState";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { prismPageUser } from "@/lib/prism/gate";
@@ -24,16 +25,19 @@ const CONNECT_ERRORS: Record<string, string> = {
   exchange_failed: "GitHub could not complete the connection. Try again.",
 };
 
-const Pad = ({ children }: { children: React.ReactNode }) => <div className="mx-auto max-w-3xl space-y-4 p-4 sm:p-6">{children}</div>;
-
-function Panel({ title, children }: { title: string; children?: React.ReactNode }) {
-  return (
-    <div className="rounded-xl border border-slate-200 bg-white p-6">
-      <h1 className="text-base font-semibold text-slate-900">{title}</h1>
-      {children && <div className="mt-2 space-y-3 text-sm text-slate-600">{children}</div>}
+// The page for every state without the reading workspace: the same title and subtitle as the pull request pages, then the card.
+const Pad = ({ children }: { children: React.ReactNode }) => (
+  <div className="space-y-4 p-4 sm:p-6 lg:px-10 lg:py-8">
+    <div>
+      <h1 className="text-3xl font-bold tracking-tight text-slate-900">GitHub Docs</h1>
+      <p className="mt-1.5 text-base text-slate-500">GitHub Docs only lists pull requests from repositories an administrator has connected. None are connected so far, so there is nothing to display. Ask your PRISM administrator to add the repositories you work in.</p>
     </div>
-  );
-}
+    {children}
+  </div>
+);
+
+// The same card as the empty pull request list (artwork, title, text): one look for "nothing to show here yet" across the app.
+const Panel = ({ title, children }: { title: string; children?: React.ReactNode }) => <EmptyState title={title}>{children}</EmptyState>;
 // Linking happens in one place: Settings. A plain link on purpose; the connect route itself is started from there.
 const ConnectLink = ({ label }: { label: string }) => (
   <Link href="/settings?tab=integrations" className="inline-block rounded-lg bg-slate-900 px-3 py-2 text-sm font-medium text-white hover:bg-slate-700 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500">

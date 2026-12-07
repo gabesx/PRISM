@@ -24,16 +24,16 @@ function EmptyArt() {
   );
 }
 
-/** A bordered, glowing card for "nothing here yet": artwork, a title and an explanation. */
-export function EmptyState({ title, children }: { title: string; children: React.ReactNode }) {
+/** A bordered, glowing card for "nothing here yet": artwork, a title and an explanation (any content). `heading` is h1 when the card is the page's main message. */
+export function EmptyState({ title, children, heading: Heading = "h2" }: { title: string; children?: React.ReactNode; heading?: "h1" | "h2" }) {
   return (
     <section role="status" className="relative overflow-hidden rounded-2xl border border-indigo-200 bg-white/70 p-6 shadow-sm backdrop-blur sm:p-8 dark:border-indigo-400/40 dark:bg-slate-50/60 dark:shadow-[0_0_40px_-12px_rgba(99,102,241,0.55)]">
       <div className="pointer-events-none absolute -right-16 -top-16 h-56 w-56 rounded-full bg-indigo-500/10 blur-3xl" aria-hidden="true" />
       <div className="relative flex flex-col items-center gap-6 sm:flex-row sm:gap-10">
         <EmptyArt />
         <div className="min-w-0 text-center sm:text-left">
-          <h2 className="text-2xl font-bold tracking-tight text-slate-900">{title}</h2>
-          <p className="mt-3 max-w-xl text-base leading-relaxed text-slate-600">{children}</p>
+          <Heading className="text-2xl font-bold tracking-tight text-slate-900">{title}</Heading>
+          {children && <div className="mt-3 max-w-xl space-y-3 text-base leading-relaxed text-slate-600">{children}</div>}
         </div>
       </div>
     </section>
