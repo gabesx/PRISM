@@ -105,9 +105,6 @@ jobs:
       - name: Install
         run: npm ci --ignore-scripts
 
-      # Production dependencies only. Every high or critical finding fails unless it is one
-      # specific advisory on one specific package, listed in scripts/ci/auditGate.ts and
-      # docs/security-exceptions.md, and not past its review date. A different advisory,
-      # a different package or a critical finding always fails.
+      # Production dependencies only; a high or critical advisory fails the build.
       - name: Audit production dependencies
-        run: npx tsx scripts/ci/audit-gate.ts
+        run: npm audit --omit=dev --audit-level=high

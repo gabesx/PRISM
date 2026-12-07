@@ -1,9 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { clearRateLimit, hitRateLimit, resetRateLimitMemory } from "@/lib/rateLimit";
 
-// No UPSTASH_* env vars in test, so this exercises the in-memory path — the
-// same one production uses when Redis is unconfigured or failing.
-
 beforeEach(() => {
   resetRateLimitMemory();
   vi.useRealTimers();

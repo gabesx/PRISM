@@ -18,7 +18,6 @@ const SRC = path.resolve(__dirname, "..");
 // Bare specifiers that must never be reachable from the browser.
 const BANNED_PACKAGES = [
   "@prisma/client",
-  "@upstash/redis",
   "server-only",
   "next/headers",
   "bcryptjs",
