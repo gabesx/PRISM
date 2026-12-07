@@ -18,7 +18,6 @@ const ICON_PATHS: Record<string, string> = {
   "/settings/users": "M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8ZM16 11l2 2 4-4",
   "/settings/roles": "M7.5 15.5a4.5 4.5 0 1 1 0-1M12 15l9-9M17 6l2 2M15 8l2 2",
   "/settings/prism": "M12 2 2 7l10 5 10-5-10-5ZM2 17l10 5 10-5M2 12l10 5 10-5",
-  "/settings/activity": "M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8l-6-6ZM14 2v6h6M8 13h8M8 17h8",
   "/settings/workload-analysis": "M2 7h20v14H2zM16 7V3H8v4M2 13h20",
   "/settings/people-groups": "M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8ZM23 21v-2a4 4 0 0 0-3-3.9M16 3.1a4 4 0 0 1 0 7.8",
   "/settings/api-contract": "M8 9l-4 3 4 3M16 9l4 3-4 3M14 5l-4 14",

@@ -19,7 +19,6 @@ const SETTINGS_SECTION_BY_PATH: Record<string, SettingsSection> = {
   "/settings/auth": "Security & Access",
   "/settings/users": "Security & Access",
   "/settings/roles": "Security & Access",
-  "/settings/activity": "Security & Access",
   "/settings/prism": "Security & Access",
 };
 
@@ -63,7 +62,6 @@ export function buildNav(role: string, canManageUsers: boolean, hidden: readonly
   const settingsItems: NavItem[] = [];
   if (canManageSettings) {
     settingsItems.push(
-      { label: "General", href: "/settings", hint: "GitHub Docs connection" },
       { label: "Branding & Appearance", href: "/settings/branding", hint: "Name, logo, colours & login page" },
       { label: "Authentication & SSO", href: "/settings/auth", hint: "Sign-in methods, Google & sessions" }
     );
@@ -71,11 +69,6 @@ export function buildNav(role: string, canManageUsers: boolean, hidden: readonly
   if (canManageUsers) settingsItems.push({ label: "User Management", href: "/settings/users", hint: "Accounts, roles & visibility" });
   if (canManageRoles) settingsItems.push({ label: "Roles & Access", href: "/settings/roles", hint: "Roles and which pages each can open" });
   if (caps.prismManage) settingsItems.push({ label: "PRISM Integration", href: "/settings/prism", hint: "GitHub connection, repositories & access" });
-  settingsItems.push(
-    role === "admin"
-      ? { label: "Activity log", href: "/settings/activity", hint: "Everyone's pages & time on page" }
-      : { label: "My activity", href: "/settings/activity", hint: "Pages you opened & time on page" }
-  );
   groups.push({ id: "settings", label: "Settings", items: settingsItems });
 
   return groups

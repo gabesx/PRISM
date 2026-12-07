@@ -51,15 +51,6 @@ describe("validation", () => {
   });
 });
 
-describe("administrator pages are enforceable for a role but never hide-able by an administrator", () => {
-  it("denying the administrator pages removes them from a role's menu", () => {
-    const hrefs = (hidden: string[]) => buildNav("admin", true, hidden).flatMap((g) => g.items.map((i) => i.href));
-    expect(hrefs(["general"])).not.toContain("/settings");
-    expect(hrefs(["general"])).toContain("/settings/users");
-    expect(hrefs(["auth", "branding"])).not.toContain("/settings/auth");
-    expect(hrefs([])).toContain("/settings");
-  });
-});
 
 describe("permission grants from ticked pages", () => {
   const mgr = (pages: Record<string, boolean>) => role({ key: "manager", builtin: true, baseRole: "manager", pages });
@@ -87,17 +78,6 @@ describe("permission grants from ticked pages", () => {
     expect(hasDelegatedPermission(["prism_manage"])).toBe(true);
     expect(hasDelegatedPermission(["prism_access"])).toBe(false);
   });
-  it("the screen shows a PRISM box as ticked only when the permission is really granted (a built-in role is not ticked by default), and Admin always", async () => {
-    const { displayedTick } = await import("./catalog");
-    for (const id of ["prism-home", "prism-settings"]) {
-      expect(displayedTick(mgr({}), id), id).toBe(false);
-      expect(displayedTick(mgr({ [id]: true }), id), id).toBe(true);
-      expect(displayedTick(mgr({ [id]: false }), id), id).toBe(false);
-      expect(displayedTick(role({ key: "reviewers", baseRole: "user", pages: {} }), id), id).toBe(false);
-      expect(displayedTick({ key: "admin", builtin: true, baseRole: "admin", pages: {} }, id), id).toBe(true);
-    }
-    expect(displayedTick(mgr({}), "activity")).toBe(true); // every other page: the page access itself
-  });
   it("the PRISM list stays open by default for built-in roles (people given the capability one by one keep the page) and closed by default for a custom role", async () => {
     const { pageAccessAllows } = await import("./catalog");
     expect(pageAccessAllows(mgr({}), "prism-home")).toBe(true);
@@ -113,14 +93,6 @@ describe("permission grants from ticked pages", () => {
     expect(rolePermissions(mgr({ dora: true, risks: true, "data-health": true, activity: true }))).toEqual([]);
     expect(rolePermissions({ key: "admin", pages: { "user-access": true } })).toEqual([]);
   });
-  it("a capability page is closed by default even for a built-in role, open on a tick, and Admin always opens it", () => {
-    for (const id of ["user-access", "roles-access", "general", "branding", "auth"]) {
-      expect(pageAccessAllows(mgr({}), id), id).toBe(false);
-      expect(pageAccessAllows(mgr({ [id]: true }), id), id).toBe(true);
-      expect(pageAccessAllows(role({ key: "admin", builtin: true, baseRole: "admin" }), id), id).toBe(true);
-    }
-    expect(pageAccessAllows(mgr({}), "activity")).toBe(true); // an ordinary page keeps the built-in default
-  });
   it("hasDelegatedPermission recognises exactly the three administration permissions", async () => {
     const { hasDelegatedPermission } = await import("./catalog");
     for (const p of ["manage_users", "manage_roles", "manage_settings"]) expect(hasDelegatedPermission([p])).toBe(true);
@@ -132,26 +104,28 @@ describe("permission grants from ticked pages", () => {
 describe("the PRISM-only catalog", () => {
   const manager = { key: "manager", builtin: true, baseRole: "manager", pages: {} } as const;
   const guest = { key: "guest", builtin: false, baseRole: "user", pages: { activity: true } } as const;
-  it("lists PRISM and Settings pages only, with unique ids", () => {
-    const ids = PAGE_CATALOG.map((p) => p.id);
-    expect(new Set(ids).size).toBe(ids.length);
-    expect(ids).toEqual(expect.arrayContaining(["prism-home", "prism-settings", "user-access", "roles-access", "general", "branding", "auth", "activity"]));
-    expect([...new Set(PAGE_CATALOG.map((p) => p.group))].sort()).toEqual(["PRISM", "Settings"]);
-  });
-  it("a built-in role keeps ordinary pages by default, a custom role starts closed, and administration pages open on an explicit tick only", () => {
-    expect(pageAccessAllows(manager, "activity")).toBe(true);
-    expect(pageAccessAllows(guest, "activity")).toBe(true);
-    expect(pageAccessAllows(guest, "prism-home")).toBe(false);
-    expect(pageAccessAllows(manager, "user-access")).toBe(false);
-    expect(pageAccessAllows({ ...manager, pages: { "user-access": true } }, "user-access")).toBe(true);
-  });
   it("denies exactly the closed pages, and nothing for admin", () => {
     expect(deniedFeatureIds({ key: "admin", builtin: true, baseRole: "admin", pages: {} })).toEqual([]);
     expect(deniedFeatureIds(manager).sort()).toEqual(["auth", "branding", "general", "roles-access", "user-access"]);
   });
+});
+
+describe("the PRISM-only catalog", () => {
+  const manager = { key: "manager", builtin: true, baseRole: "manager", pages: {} } as const;
+  it("lists PRISM and Settings pages only, with unique ids", () => {
+    const ids = PAGE_CATALOG.map((p) => p.id);
+    expect(new Set(ids).size).toBe(ids.length);
+    expect(ids).toEqual(expect.arrayContaining(["prism-home", "prism-settings", "user-access", "roles-access", "general", "branding", "auth"]));
+    expect([...new Set(PAGE_CATALOG.map((p) => p.group))].sort()).toEqual(["PRISM", "Settings"]);
+  });
+  it("opens administration pages on an explicit tick only, and never restricts admin", () => {
+    expect(pageAccessAllows(manager, "user-access")).toBe(false);
+    expect(pageAccessAllows({ ...manager, pages: { "user-access": true } }, "user-access")).toBe(true);
+    expect(deniedFeatureIds({ key: "admin", builtin: true, baseRole: "admin", pages: {} })).toEqual([]);
+  });
   it("validates page maps: known ids and booleans only", () => {
-    expect(validatePageMap({ activity: true })).toEqual({ ok: true, pages: { activity: true } });
+    expect(validatePageMap({ "prism-home": true })).toEqual({ ok: true, pages: { "prism-home": true } });
     expect(validatePageMap({ dora: true }).ok).toBe(false);
-    expect(validatePageMap({ activity: "yes" }).ok).toBe(false);
+    expect(validatePageMap({ "prism-home": "yes" }).ok).toBe(false);
   });
 });

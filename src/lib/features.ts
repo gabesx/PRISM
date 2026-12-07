@@ -24,7 +24,6 @@ export const FEATURES: readonly Feature[] = [
   { id: "user-access", label: "User Management", hint: "Accounts, roles & visibility", group: "Settings", path: "/settings/users" },
   { id: "roles-access", label: "Roles & Access", hint: "Roles and which pages each role can open", group: "Settings", path: "/settings/roles" },
   { id: "prism-settings", label: "PRISM Integration", hint: "GitHub connection, repositories & access", group: "Settings", path: "/settings/prism" },
-  { id: "activity", label: "Activity log", hint: "Pages opened & time on page", group: "Settings", path: "/settings/activity" },
 ];
 
 export const HIDDEN_FEATURES_SETTING_KEY = "features.hidden";

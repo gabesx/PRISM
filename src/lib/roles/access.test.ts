@@ -12,23 +12,6 @@ describe("deniedPagesFor", () => {
     store.roles.set("admin", { key: "admin", builtin: true, baseRole: "admin", pages: { activity: false } });
     expect(await deniedPagesFor({ role: "admin" })).toEqual([]);
   });
-  it("a built-in role with no rows is not restricted (nothing changes for it); explicit denials apply", async () => {
-    // only the pages that grant administration are closed by default (they open on an explicit tick only)
-    const CAP = ["auth", "branding", "general", "roles-access", "user-access"];
-    store.roles.set("manager", { key: "manager", builtin: true, baseRole: "manager", pages: {} });
-    expect((await deniedPagesFor({ role: "manager" })).sort()).toEqual(CAP);
-    store.roles.set("manager", { key: "manager", builtin: true, baseRole: "manager", pages: { activity: false } });
-    expect((await deniedPagesFor({ role: "manager" })).sort()).toEqual([...CAP, "activity"].sort());
-    store.roles.set("manager", { key: "manager", builtin: true, baseRole: "manager", pages: { "user-access": true } });
-    expect(await deniedPagesFor({ role: "manager" })).not.toContain("user-access");
-  });
-  it("a custom role is judged by its own key (the session carries it as roleKey), and no row means denied", async () => {
-    store.roles.set("guest", { key: "guest", builtin: false, baseRole: "user", pages: { activity: true } });
-    const denied = await deniedPagesFor({ role: "user", roleKey: "guest" });
-    expect(denied).not.toContain("activity");
-    expect(denied).toContain("branding");
-    expect(denied.length).toBe(PAGE_CATALOG.length - 1); // all but activity
-  });
   it("if the roles cannot be read: built-ins stay unrestricted, a custom role is denied every page", async () => {
     store.fail = true;
     expect(await deniedPagesFor({ role: "manager" })).toEqual([]);

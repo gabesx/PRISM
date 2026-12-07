@@ -7,7 +7,7 @@ import { GENERAL_SETTING_KEYS as WRITABLE_KEYS } from "@/lib/settingsKeys";
 
 
 export async function POST(req: NextRequest) {
-  const user = await requirePermission("manage_settings");
+  const user = await requirePermission("prism_manage");
   if (!user) return NextResponse.json({ success: false, message: "Forbidden." }, { status: 403 });
 
   let body: { settings?: Record<string, unknown> };

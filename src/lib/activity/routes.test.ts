@@ -17,7 +17,7 @@ function pagePatterns(dir: string, base: string = dir): string[] {
 }
 
 // Pages whose address carries private content (a repository id and a file path) and so are never recorded, whatever the visitor does there.
-const NEVER_RECORDED = ["/prism/docs/[pr]/[pr]"];
+const NEVER_RECORDED = ["/prism/docs/[pr]/[pr]", "/settings"]; // /settings only redirects to PRISM Integration
 
 describe("matchActivityRoute", () => {
   it("records the GitHub Docs picker, but never a repository or document address (they name private repositories and files)", () => {

@@ -1,15 +1,19 @@
-import { getCurrentUser } from "@/lib/auth";
+import { headers } from "next/headers";
+import { getCurrentUser, hasPermission } from "@/lib/auth";
 import PrismSettings from "@/components/prism/PrismSettings";
 import { hasCapability } from "@/lib/prism/access";
 import { healthSnapshot } from "@/lib/prism/installations";
+import { getAllSettings } from "@/lib/settings";
+import { requestOriginOf } from "@/lib/prism/docs/credentials";
+import { docsSetupStatus } from "@/lib/prism/docs/status";
+import GithubDocsStatus from "@/components/prism/docs/GithubDocsStatus";
+import GithubDocsSettingsForm from "@/components/settings/GithubDocsSettingsForm";
 
 export const dynamic = "force-dynamic";
 
 export default async function PrismSettingsPage() {
   const user = await getCurrentUser();
   if (!user) return null;
-  // The performance shell lets a person with prism_manage open this one page even without access_performance (see the authenticated layout); the
-  // capability is what this page needs.
   if (!hasCapability(user, "prism_manage")) {
     return (
       <div className="bg-white rounded-xl shadow-sm p-8 text-center">
@@ -18,5 +22,18 @@ export default async function PrismSettingsPage() {
       </div>
     );
   }
-  return <PrismSettings initialHealth={await healthSnapshot()} />;
+  const settings = await getAllSettings();
+  const docsStatus = await docsSetupStatus(requestOriginOf(await headers())).catch(() => null);
+  return (
+    <div className="space-y-6">
+      <GithubDocsSettingsForm
+        clientId={String(settings["prism.docs.client_id"] ?? "")}
+        userLinkEnabled={Boolean(settings["prism.docs.user_link_enabled"])}
+        clientSecretSaved={Boolean(settings["prism.docs.client_secret"])}
+        readOnly={!hasPermission(user, "prism_manage")}
+        status={docsStatus ? <GithubDocsStatus status={docsStatus} /> : null}
+      />
+      <PrismSettings initialHealth={await healthSnapshot()} />
+    </div>
+  );
 }

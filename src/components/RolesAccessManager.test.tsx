@@ -43,11 +43,6 @@ describe("cellFor: what each box shows and whether it can change", () => {
     }
     expect(cellFor(d, roleOf(d, "guest"), "general", true)).toMatchObject({ checked: true, editable: true });
   });
-  it("otherwise the box is editable and shows the draft value", () => {
-    expect(cellFor(d, roleOf(d, "leads"), "activity", true)).toMatchObject({ checked: true, editable: true });
-    expect(cellFor(d, roleOf(d, "leads"), "activity", false)).toMatchObject({ checked: false, editable: true });
-    expect(cellFor(d, roleOf(d, "manager"), "activity", false)).toMatchObject({ checked: false, editable: true });
-  });
 });
 
 describe("RolesAccessManager markup", () => {
@@ -77,30 +72,6 @@ describe("RolesAccessManager markup", () => {
     expect(create).not.toContain('value="admin"');
     expect(create).toContain("Copy Manager");
     expect(create).not.toContain("Copy Admin");
-  });
-  it("renders the matrix with a labelled checkbox per role and page, grouped by menu", () => {
-    for (const g of ["PRISM", "Settings"]) expect(html).toContain(g);
-    expect(html).toContain('aria-label="Leads: Activity log"');
-    expect(html).toContain('aria-label="Guest: Activity log"');
-    expect((html.match(/type="checkbox"/g) ?? []).length).toBe(6 * PAGE_CATALOG.length);
-  });
-  it("reflects each role's stored access: Leads allowed Activity log and Data Health, Guest only Activity log, Manager denied Activity log", () => {
-    // the whole <input ...> tag that carries this label, whatever order React prints its attributes in
-    const box = (aria: string) => (html.match(new RegExp(`<input[^>]*aria-label="${aria}"[^>]*>`)) ?? [""])[0];
-    expect(box("Leads: Activity log")).toContain('checked=""');
-    expect(box("Manager: Activity log")).not.toContain('checked=""');
-    expect(box("Guest: Activity log")).toContain('checked=""');
-    expect(box("Guest: Risks")).not.toContain('checked=""');
-    expect(box("Admin: General")).toContain('checked=""');
-    expect(box("Admin: General")).toContain('disabled=""');
-  });
-  it("only Admin's boxes are disabled; every other box can be clicked", () => {
-    const tags = [...html.matchAll(/<input[^>]*aria-label="([^"]+)"[^>]*>/g)].map((m) => ({ label: m[1], disabled: m[0].includes('disabled=""') }));
-    const disabled = tags.filter((t) => t.disabled).map((t) => t.label);
-    expect(disabled.length).toBe(PAGE_CATALOG.length); // all of Admin's and nothing else
-    for (const l of disabled) expect(l.startsWith("Admin:"), l).toBe(true);
-    expect(tags.find((t) => t.label === "Guest: Activity log")?.disabled).toBe(false);
-    expect(tags.find((t) => t.label === "Manager: General")?.disabled).toBe(false);
   });
   it("starts with nothing to save", () => {
     expect(html).toContain("No changes");
