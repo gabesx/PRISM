@@ -36,11 +36,11 @@ export async function readableRepositoryIds(_userId?: number): Promise<number[]>
 
 /** Accounts that may be named as the executor of a pull request: every active account. */
 export async function peopleWithAccess(_repositoryId?: number): Promise<{ id: number; name: string }[]> {
-  const rows = await prisma.user.findMany({ where: { isActive: true, status: "active", deletedAt: null }, select: { id: true, name: true }, take: 500 });
+  const rows = await prisma.user.findMany({ where: { isActive: true, deletedAt: null }, select: { id: true, name: true }, take: 500 });
   return rows.sort((a, b) => a.name.localeCompare(b.name) || a.id - b.id);
 }
 
 /** Active accounts that may be @mentioned: every active account. */
 export async function grantedUsers(_repositoryId?: number): Promise<{ id: number; name: string; role: string }[]> {
-  return prisma.user.findMany({ where: { isActive: true, status: "active", deletedAt: null }, select: { id: true, name: true, role: true }, take: 500 });
+  return prisma.user.findMany({ where: { isActive: true, deletedAt: null }, select: { id: true, name: true, role: true }, take: 500 });
 }

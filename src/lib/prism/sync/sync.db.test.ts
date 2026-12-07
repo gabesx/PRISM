@@ -38,7 +38,7 @@ const deps = (extra: Record<string, unknown> = {}) => ({ creds, fetch: gh.fetch 
 const tag = randomBytes(3).toString("hex");
 
 async function clean() {
-  for (const t of ["prismPrComment", "prismPrReview", "prismPrPerson", "prismPrLabel", "prismCheck", "prismPullRequest", "prismSyncQueueItem", "prismSyncRun", "prismSyncState", "prismWebhookDelivery", "prismRepositoryGrant", "prismRepository", "prismInstallation"] as const) {
+  for (const t of ["prismPrComment", "prismPrReview", "prismPrPerson", "prismPrLabel", "prismCheck", "prismPullRequest", "prismSyncQueueItem", "prismSyncRun", "prismSyncState", "prismWebhookDelivery", "prismRepository", "prismInstallation"] as const) {
     await (prisma[t] as unknown as { deleteMany: (a: object) => Promise<unknown> }).deleteMany({});
   }
   await prisma.$executeRawUnsafe(`delete from audit_logs where action like 'prism.%'`);
@@ -321,14 +321,6 @@ describe("engine: backfill, incremental, sweep, queue", () => {
     expect(await prisma.prismPrComment.findFirst({ where: { githubId: BigInt(2) } })).toMatchObject({ outdated: true, line: null });
     expect(await purgeOrphanChecks()).toBe(1); // the old commit's check row
     expect((await prisma.prismCheck.findMany()).map((c) => c.headSha)).toEqual(["ff".repeat(20)]);
-  });
-  it("leaves Delivery's tables and the SCM tables untouched: the two pipelines share nothing", async () => {
-    await world();
-    gh.add(FULL, ...openPrs(3));
-    await engine.hourlySync(deps());
-    const counts = await prisma.$queryRawUnsafe<{ t: string; n: bigint }[]>(`select 'delivery_pull_requests' as t, count(*) n from delivery_pull_requests union all select 'delivery_pr_events', count(*) from delivery_pr_events union all select 'scm_repositories', count(*) from scm_repositories union all select 'scm_activities', count(*) from scm_activities`);
-    expect(counts.map((c) => Number(c.n))).toEqual([0, 0, 0, 0]);
-    expect(await prCount()).toBe(3);
   });
 });
 

@@ -29,7 +29,7 @@ export const getCurrentUser = cache(async (): Promise<User | null> => {
   const display = (name || email.split("@")[0]).slice(0, 120);
   const existing = await prisma.user.findFirst({ where: { email: { equals: email, mode: "insensitive" } } });
   if (existing) {
-    if (!existing.isActive || existing.status !== "active" || existing.deletedAt) return null;
+    if (!existing.isActive || existing.deletedAt) return null;
     if (name && existing.name !== display) return prisma.user.update({ where: { id: existing.id }, data: { name: display } });
     return existing;
   }

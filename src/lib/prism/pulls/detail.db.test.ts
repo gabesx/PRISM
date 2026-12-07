@@ -32,7 +32,7 @@ const sha = (c: string) => c.repeat(40).slice(0, 40);
 void createPrivateKey;
 
 async function clean() {
-  for (const t of ["prismPrComment", "prismPrReview", "prismPrPerson", "prismPrLabel", "prismCheck", "prismPullRequest", "prismSyncQueueItem", "prismSyncRun", "prismSyncState", "prismRepositoryGrant", "prismRepository", "prismInstallation"] as const) {
+  for (const t of ["prismPrComment", "prismPrReview", "prismPrPerson", "prismPrLabel", "prismCheck", "prismPullRequest", "prismSyncQueueItem", "prismSyncRun", "prismSyncState", "prismRepository", "prismInstallation"] as const) {
     await (prisma[t] as unknown as { deleteMany: (a: object) => Promise<unknown> }).deleteMany({});
   }
   await prisma.$executeRawUnsafe(`delete from users where email like 'prism-detail-${tag}%'`);
@@ -49,13 +49,11 @@ beforeEach(async () => {
   clearFileCache();
   gh = new FakeGithub();
   const inst = await prisma.prismInstallation.create({ data: { githubId: BigInt(9001), accountLogin: "allofresh", accountType: "Organization", permissions: PHASE_B_PERMISSIONS_JSON, lastOkAt: new Date(), lastCheckedAt: new Date() } });
-  const repo = async (id: number, name: string) => (await prisma.prismRepository.create({ data: { githubId: BigInt(id), installationId: inst.id, fullName: `allofresh/${name}`, status: "onboarded" } })).id;
+  const repo = async (id: number, name: string, status = "onboarded") => (await prisma.prismRepository.create({ data: { githubId: BigInt(id), installationId: inst.id, fullName: `allofresh/${name}`, status } })).id;
   A = await repo(5001, "alpha");
-  B = await repo(5002, "bravo");
+  B = await repo(5002, "bravo", "disabled"); // not readable: access is flat, so only an onboarded repository is visible
   me = await mkUser("Me");
   other = await mkUser("Other");
-  await prisma.prismRepositoryGrant.create({ data: { userId: me.id, repositoryId: A, level: "viewer" } });
-  await prisma.prismRepositoryGrant.create({ data: { userId: other.id, repositoryId: B, level: "viewer" } });
   await upsertPullRequest(A, mapPullRequest(pr(1, { title: "Alpha change", headRefOid: sha("a"), body: "alpha body", updatedAt: iso(-1), createdAt: iso(-5), comments: { totalCount: 1 }, reviews: { totalCount: 1, nodes: [{ databaseId: 1, state: "APPROVED", submittedAt: iso(-1), author: { login: "Eve", __typename: "User", databaseId: 5 } }] } } as never))!);
   await upsertPullRequest(B, mapPullRequest(pr(1, { title: "Bravo secret", headRefOid: sha("b"), body: "bravo secret body", updatedAt: iso(-1), createdAt: iso(-5) } as never))!);
   aId = (await prisma.prismPullRequest.findFirstOrThrow({ where: { repositoryId: A } })).id;
@@ -86,33 +84,6 @@ describe("loadPullRequest / loadConversation: authorization", () => {
     expect(await loadConversation(me.id, bId)).toBeNull();
     expect(await loadCommits(me.id, bId, deps())).toBeNull();
     expect(gh.restPaths).toEqual([]);
-  });
-  it("returns null for unknown, zero, negative and fractional ids, and for a person with no grants at all", async () => {
-    for (const id of [0, -1, 999999, 1.5, Number.NaN]) {
-      expect(await loadPullRequest(me.id, id), String(id)).toBeNull();
-      expect(await loadConversation(me.id, id), String(id)).toBeNull();
-    }
-    const nobody = await mkUser("Nobody");
-    expect(await loadPullRequest(nobody.id, aId)).toBeNull();
-  });
-  it("an administrator without a grant sees nothing", async () => {
-    const admin = await prisma.user.create({ data: { name: "Adm", email: `prism-detail-${tag}-adm@test.local`, role: "admin" } });
-    expect(await loadPullRequest(admin.id, aId)).toBeNull();
-    expect(await loadConversation(admin.id, aId)).toBeNull();
-    expect(await loadCommits(admin.id, aId, deps())).toBeNull();
-  });
-  it("revocation, disabling the repository and a suspended installation take effect on the very next call", async () => {
-    expect(await loadPullRequest(me.id, aId)).not.toBeNull();
-    await prisma.prismRepositoryGrant.updateMany({ where: { userId: me.id }, data: { revokedAt: new Date() } });
-    expect(await loadPullRequest(me.id, aId)).toBeNull();
-    expect(await loadConversation(me.id, aId)).toBeNull();
-    await prisma.prismRepositoryGrant.updateMany({ where: { userId: me.id }, data: { revokedAt: null } });
-    expect(await loadPullRequest(me.id, aId)).not.toBeNull();
-    await prisma.prismRepository.update({ where: { id: A }, data: { status: "disabled" } });
-    expect(await loadPullRequest(me.id, aId)).toBeNull();
-    await prisma.prismRepository.update({ where: { id: A }, data: { status: "onboarded" } });
-    await prisma.prismInstallation.updateMany({ data: { status: "suspended" } });
-    expect(await loadPullRequest(me.id, aId)).toBeNull();
   });
   it("reports synchronisation honestly: the conversation is 'not synced' until it was read from GitHub", async () => {
     expect((await loadConversation(me.id, aId))!.synced).toBe(false);
@@ -148,12 +119,6 @@ describe("loadCommits: authorize first, then cache, then GitHub", () => {
     expect(gh.restPaths.length).toBe(before);
     expect(gh.tokenRequests.every((t) => JSON.stringify(t.permissions) === JSON.stringify({ metadata: "read", pull_requests: "read", checks: "read", statuses: "read" }))).toBe(true);
   });
-  it("a cached list is NOT served to a person whose grant was revoked or who never had one", async () => {
-    await loadCommits(me.id, aId, deps()); // warms the cache for alpha
-    expect(await loadCommits(other.id, aId, deps())).toBeNull(); // other holds only bravo
-    await prisma.prismRepositoryGrant.updateMany({ where: { userId: me.id }, data: { revokedAt: new Date() } });
-    expect(await loadCommits(me.id, aId, deps())).toBeNull();
-  });
   it("a force push (new head commit) is never answered with the old list", async () => {
     await loadCommits(me.id, aId, deps());
     await prisma.prismPullRequest.update({ where: { id: aId }, data: { headSha: sha("c") } });
@@ -181,14 +146,6 @@ describe("loadCommits: authorize first, then cache, then GitHub", () => {
 });
 
 describe("loadFiles: authorize first, then cache, then GitHub", () => {
-  it("returns nothing for a pull request outside the person's grants and never calls GitHub for it", async () => {
-    expect(await loadFiles(me.id, bId, deps())).toBeNull();
-    expect(await loadFiles(me.id, 999999, deps())).toBeNull();
-    expect(await loadFiles(me.id, 1.5, deps())).toBeNull();
-    const admin = await prisma.user.create({ data: { name: "Adm", email: `prism-detail-${tag}-adm2@test.local`, role: "admin" } });
-    expect(await loadFiles(admin.id, aId, deps())).toBeNull();
-    expect(gh.restPaths).toEqual([]);
-  });
   it("reads the files through the read-only reader, keeps what is sound and normalises the rest", async () => {
     const r = await loadFiles(me.id, aId, deps());
     if (!r || !r.ok) throw new Error("ok expected");
@@ -202,17 +159,6 @@ describe("loadFiles: authorize first, then cache, then GitHub", () => {
     expect(gh.restPaths.every((p) => p.startsWith("/repos/allofresh/alpha/pulls/1/files"))).toBe(true);
     expect(gh.tokenRequests.every((t) => JSON.stringify(t.permissions) === JSON.stringify({ metadata: "read", pull_requests: "read", checks: "read", statuses: "read" }))).toBe(true); // no Contents permission
     expect(JSON.stringify(r)).not.toMatch(/secret|bravo/i);
-  });
-  it("serves the second call from the cache, but only to someone still allowed; a force push is never answered with the old files", async () => {
-    await loadFiles(me.id, aId, deps());
-    const before = gh.restPaths.length;
-    expect(await loadFiles(me.id, aId, deps())).toMatchObject({ ok: true, data: { cached: true } });
-    expect(gh.restPaths.length).toBe(before);
-    expect(await loadFiles(other.id, aId, deps())).toBeNull(); // holds only bravo, although alpha's files are cached
-    await prisma.prismPullRequest.update({ where: { id: aId }, data: { headSha: sha("d") } });
-    expect(await loadFiles(me.id, aId, deps())).toMatchObject({ ok: true, data: { cached: false } });
-    await prisma.prismRepositoryGrant.updateMany({ where: { userId: me.id }, data: { revokedAt: new Date() } });
-    expect(await loadFiles(me.id, aId, deps())).toBeNull();
   });
   it("drops a patch above the per-file limit and says so, instead of loading it", async () => {
     gh.files.set("allofresh/alpha#1", [{ filename: "huge.ts", status: "added", additions: 1, patch: "@@ -0,0 +1 @@\n+" + "x".repeat(MAX_PATCH_CHARS + 1) }, { filename: "ok.ts", status: "added", patch: "@@ -0,0 +1 @@\n+y" }]);

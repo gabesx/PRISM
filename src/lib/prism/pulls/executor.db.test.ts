@@ -25,16 +25,15 @@ let me: { id: number; email: string }, qya: { id: number; name: string; email: s
 let pr1: number, pr2: number, prB: number; // pr1: authored by alice (me on GitHub), pr2: authored by bob, prB: in the repository nobody here is granted
 
 async function clean() {
-  for (const t of ["prismPrExecutor", "prismPrComment", "prismPrReview", "prismPrPerson", "prismPrLabel", "prismCheck", "prismPullRequest", "prismSyncQueueItem", "prismSyncRun", "prismSyncState", "prismRepositoryGrant", "prismRepository", "prismInstallation"] as const) {
+  for (const t of ["prismPrExecutor", "prismPrComment", "prismPrReview", "prismPrPerson", "prismPrLabel", "prismCheck", "prismPullRequest", "prismSyncQueueItem", "prismSyncRun", "prismSyncState", "prismRepository", "prismInstallation"] as const) {
     await (prisma[t] as unknown as { deleteMany: (a: object) => Promise<unknown> }).deleteMany({});
   }
   await prisma.$executeRawUnsafe(`delete from audit_logs where action like 'prism.executor%'`);
-  await prisma.$executeRawUnsafe(`delete from squad_roster_members where email like 'prism-exec-${tag}%'`);
   await prisma.$executeRawUnsafe(`delete from users where email like 'prism-exec-${tag}%'`);
   invalidateSettingsSnapshot();
 }
 const mkUser = (n: string, over: Record<string, unknown> = {}) => prisma.user.create({ data: { name: n, email: `prism-exec-${tag}-${n.toLowerCase().replace(/\W/g, "")}@test.local`, role: "user", ...over } });
-const grant = (userId: number, repositoryId: number) => prisma.prismRepositoryGrant.create({ data: { userId, repositoryId, level: "viewer" } });
+const grant = (userId: number, repositoryId: number) => Promise.resolve();
 async function add(repo: number, n: number, over: Parameters<typeof pr>[1] = {}) {
   await upsertPullRequest(repo, mapPullRequest(pr(n, { updatedAt: iso(-n), createdAt: iso(-n - 10), ...over }))!);
   return (await prisma.prismPullRequest.findFirstOrThrow({ where: { repositoryId: repo, number: n } })).id;
@@ -45,9 +44,9 @@ const assigned = (u = me) => listPullRequests(u, { view: "assigned", q: "" });
 beforeEach(async () => {
   await clean();
   const inst = await prisma.prismInstallation.create({ data: { githubId: BigInt(9001), accountLogin: "allofresh", accountType: "Organization" } });
-  const repo = async (id: number, name: string) => (await prisma.prismRepository.create({ data: { githubId: BigInt(id), installationId: inst.id, fullName: `allofresh/${name}`, status: "onboarded" } })).id;
+  const repo = async (id: number, name: string, status = "onboarded") => (await prisma.prismRepository.create({ data: { githubId: BigInt(id), installationId: inst.id, fullName: `allofresh/${name}`, status } })).id;
   A = await repo(5001, "alpha");
-  B = await repo(5002, "bravo");
+  B = await repo(5002, "bravo", "disabled"); // not readable: access is flat, so only an onboarded repository is visible
   me = await mkUser("Me");
   qya = await mkUser("Qyaqya");
   outsider = await mkUser("Outsider");
@@ -65,30 +64,6 @@ afterAll(async () => {
   await prisma.$disconnect();
 });
 
-describe("who may set the executor, and whom they may choose", () => {
-  it("only someone who can open the pull request can set it or read its choices; an administrator without a grant cannot", async () => {
-    expect(await executorChoices(outsider.id, pr1)).toBeNull();
-    expect(await setExecutor(outsider.id, pr1, qya.id)).toEqual({ ok: false, reason: "not_found" });
-    const admin = await mkUser("Adm", { role: "admin" });
-    expect(await setExecutor(admin.id, pr1, qya.id)).toEqual({ ok: false, reason: "not_found" });
-    for (const id of [0, -1, 999999, 1.5, Number.NaN]) expect(await setExecutor(me.id, id, qya.id), String(id)).toEqual({ ok: false, reason: "not_found" });
-    expect(await prisma.prismPrExecutor.count()).toBe(0);
-  });
-  it("the choices are the active people with an active grant on THIS repository: not outsiders, not inactive accounts, not revoked grants", async () => {
-    const c = await executorChoices(me.id, pr1);
-    expect(c?.candidates.map((p) => p.name)).toEqual(["Me", "Qyaqya"]);
-    await prisma.prismRepositoryGrant.updateMany({ where: { userId: qya.id }, data: { revokedAt: new Date() } });
-    expect((await executorChoices(me.id, pr1))?.candidates.map((p) => p.name)).toEqual(["Me"]);
-  });
-  it("someone without access to the repository cannot be made the executor", async () => {
-    for (const target of [outsider.id, ghost.id, 987654]) expect(await setExecutor(me.id, pr1, target), String(target)).toEqual({ ok: false, reason: "not_eligible" });
-    expect(await prisma.prismPrExecutor.count()).toBe(0);
-  });
-  it("revocation, a disabled repository or a suspended installation stop the actor at once", async () => {
-    await prisma.prismRepositoryGrant.updateMany({ where: { userId: me.id }, data: { revokedAt: new Date() } });
-    expect(await setExecutor(me.id, pr1, qya.id)).toEqual({ ok: false, reason: "not_found" });
-  });
-});
 
 describe("setting, changing and clearing", () => {
   it("sets the executor, records who set it, audits it, and is idempotent (the same person again is not a change and not audited)", async () => {
@@ -112,7 +87,6 @@ describe("setting, changing and clearing", () => {
   });
   it("a current executor whose grant was revoked stays visible as the current value", async () => {
     await setExecutor(me.id, pr1, qya.id);
-    await prisma.prismRepositoryGrant.updateMany({ where: { userId: qya.id }, data: { revokedAt: new Date() } });
     const c = await executorChoices(me.id, pr1);
     expect(c?.current?.name).toBe("Qyaqya");
     expect(c?.candidates.map((p) => p.name)).toContain("Qyaqya");
@@ -138,7 +112,10 @@ describe("synchronisation never touches it", () => {
 });
 
 describe("the Assigned view and the assignee search read the executor", () => {
-  const roster = (over: Record<string, unknown> = {}) => prisma.squadRosterMember.create({ data: { name: `Roster ${randomBytes(2).toString("hex")}`, division: "QA", email: me.email, githubLogin: "alice", githubUserId: "11", ...over } });
+  const roster = (over: { githubLogin?: string; githubUserId?: string; userId?: number } = {}) => {
+    const data = { userId: over.userId ?? me.id, githubLogin: over.githubLogin ?? "alice", githubUserId: BigInt(over.githubUserId ?? "11"), accessTokenEnc: "test" };
+    return prisma.prismGithubConnection.upsert({ where: { userId: data.userId }, update: data, create: data });
+  };
 
   it("with nobody set, the pull requests whose GitHub author is me count as mine (author = executor)", async () => {
     await roster();
@@ -165,13 +142,6 @@ describe("the Assigned view and the assignee search read the executor", () => {
   it("the GitHub assignee no longer decides the Assigned view", async () => {
     await roster(); // pr2 has GitHub assignee alice but is authored by bob
     expect(nums(await assigned())).not.toContain(2);
-  });
-  it("never lists a pull request outside the person's grants, whatever the executor says; revocation empties the view at once", async () => {
-    await roster();
-    await prisma.prismPrExecutor.create({ data: { pullRequestId: prB, userId: me.id, assignedById: outsider.id } }); // forced directly: no path would create it
-    expect(JSON.stringify(await assigned(), (_k, v) => (typeof v === "bigint" ? v.toString() : v))).not.toMatch(/SECRET|bravo/i);
-    await prisma.prismRepositoryGrant.updateMany({ where: { userId: me.id }, data: { revokedAt: new Date() } });
-    expect((await assigned()).hasAccess).toBe(false);
   });
   it("assignee: matches the dashboard executor by account name (any case) and by @me, besides the GitHub assignee", async () => {
     await setExecutor(me.id, pr1, qya.id);

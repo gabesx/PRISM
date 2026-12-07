@@ -25,7 +25,7 @@ describe("navigation context (the from= value)", () => {
 describe("publicIdentity", () => {
   it("never carries the numeric id (a BigInt) into JSON", () => {
     expect(publicIdentity({ status: "linked", login: "Ann", loginKey: "ann", githubUserId: BigInt(5) })).toEqual({ status: "linked", login: "Ann" });
-    expect(publicIdentity({ status: "unlinked", reason: "no_roster_match" })).toEqual({ status: "unlinked", reason: "no_roster_match" });
+    expect(publicIdentity({ status: "unlinked", reason: "not_linked" })).toEqual({ status: "unlinked", reason: "not_linked" });
     expect(publicIdentity(null)).toBeNull();
     expect(() => JSON.stringify(publicIdentity({ status: "linked", login: "A", loginKey: "a", githubUserId: BigInt(1) }))).not.toThrow();
   });
