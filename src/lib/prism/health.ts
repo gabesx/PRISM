@@ -12,19 +12,24 @@ function diffAgainst(reported: Readonly<Record<string, string>>, expected: Reado
 
 export type PermissionVerdict = { matches: PermissionSetName | null; drift: string[]; /** The App also holds Contents: read (needed by GitHub Docs, which reads files with each person's own token). */ docs: boolean };
 
+/** Permissions accepted on top of an approved set, at the read level only. */
+const ACCEPTED_EXTRA_READS = ["contents", "artifact_metadata"] as const;
+
 /**
  * An installation must hold EXACTLY one approved set: Phase A (metadata: read) or Phase B (+ pull_requests, checks, statuses: read). Anything else,
  * a write level, an extra scope, or a Phase B set with a permission missing, matches nothing and is reported as drift against the closest set.
- * Approving Phase B widens what is accepted by exactly those four read permissions and nothing more. Contents: read (GitHub Docs) is the one
- * further read permission that is accepted alongside either set; `docs` says whether it is held.
+ * Approving Phase B widens what is accepted by exactly those four read permissions and nothing more. Contents: read (GitHub Docs) and Artifact metadata: read
+ * are the further read permissions that are accepted alongside either set; `docs` says whether Contents is held.
  */
 export function permissionVerdict(reported: Readonly<Record<string, string>>): PermissionVerdict {
-  // GitHub Docs needs Contents: read on the App. That one read permission is recognised ON TOP of set A or B and changes neither: PRISM's own
-  // installation tokens never ask for it (installationToken down-scopes to the set's permissions). Contents at any other level, or any other extra, is drift.
+  // Read-only extras are recognised ON TOP of set A or B and change neither: PRISM's own installation tokens never ask for them (installationToken
+  // down-scopes to the set's permissions). Contents: read is what GitHub Docs needs; Artifact metadata: read is accepted too (read-only, harmless).
+  // Either at any other level, or any other extra, is drift.
   const docs = reported.contents === "read";
-  if (docs) {
-    const rest = Object.fromEntries(Object.entries(reported).filter(([name]) => name !== "contents"));
-    return { ...permissionVerdict(rest), docs: true };
+  const accepted = ACCEPTED_EXTRA_READS.filter((name) => reported[name] === "read");
+  if (accepted.length > 0) {
+    const rest = Object.fromEntries(Object.entries(reported).filter(([name]) => !accepted.includes(name as (typeof ACCEPTED_EXTRA_READS)[number])));
+    return { ...permissionVerdict(rest), docs };
   }
   const results = (Object.keys(APPROVED_PERMISSION_SETS) as PermissionSetName[]).map((name) => ({ name, drift: diffAgainst(reported, APPROVED_PERMISSION_SETS[name]) }));
   const exact = results.find((r) => r.drift.length === 0);
@@ -56,8 +61,8 @@ const STUCK_INBOX_SECONDS = 15 * 60;
 export function judgeHealth(i: HealthInput): { state: HealthState; reasons: string[] } {
   const reasons: string[] = [];
   if (!i.credentialsOk || !i.webhookSecretOk || !i.accountChosen) {
-    if (!i.credentialsOk) reasons.push("GitHub App id or private key is not set (deployment environment).");
-    if (!i.webhookSecretOk) reasons.push("Webhook secret is not set (deployment environment).");
+    if (!i.credentialsOk) reasons.push("GitHub App id or private key is not set.");
+    if (!i.webhookSecretOk) reasons.push("Webhook secret is not set.");
     if (!i.accountChosen) reasons.push("The GitHub account to trust has not been chosen.");
     return { state: "not_configured", reasons };
   }

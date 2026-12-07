@@ -89,6 +89,13 @@ describe("permissionVerdict: exactly one approved read-only set", () => {
       }
     }
     expect(permissionVerdict({ contents: "read" }).matches).toBeNull(); // metadata is missing
+    // Artifact metadata: read is accepted on top of either set, with or without Contents; any other level of it is drift.
+    expect(permissionVerdict({ ...B, artifact_metadata: "read" })).toEqual({ matches: "B", drift: [], docs: false });
+    expect(permissionVerdict({ ...A, artifact_metadata: "read" })).toEqual({ matches: "A", drift: [], docs: false });
+    expect(permissionVerdict({ ...B, contents: "read", artifact_metadata: "read" })).toEqual({ matches: "B", drift: [], docs: true });
+    expect(permissionVerdict({ ...B, artifact_metadata: "write" }).drift).toContain("artifact_metadata:write");
+    expect(permissionVerdict({ ...B, artifact_metadata: "write" }).matches).toBeNull();
+    expect(permissionVerdict({ ...B, artifact_metadata: "read", issues: "read" }).drift).toEqual(["issues:read"]); // only that one extra is tolerated
   });
   it("rejects a Phase B set with any one permission missing (partial approval is not Phase B) and says which", () => {
     for (const drop of ["pull_requests", "checks", "statuses"]) {

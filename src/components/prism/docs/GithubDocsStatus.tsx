@@ -1,7 +1,7 @@
 import Link from "next/link";
 import type { DocsSetupStatus } from "@/lib/prism/docs/status";
 
-// Read-only GitHub Docs setup status, shown on Settings > GitHub next to the two fields that configure it. Words, not colour alone. It receives only
+// Read-only GitHub Docs setup status, shown on Settings > GitHub next to the form that configures it. Words, not colour alone. It receives only
 // what status.ts returns (fixed codes and sentences, a public callback URL, a count): no secret and no decryption detail can reach this markup.
 
 const badge = "rounded-full px-2.5 py-0.5 text-xs font-medium";
@@ -14,7 +14,7 @@ export default function GithubDocsStatus({ status }: { status: DocsSetupStatus }
         <span className={`${badge} ${status.ready ? "bg-emerald-100 text-emerald-800" : "bg-amber-100 text-amber-800"}`}>{status.ready ? "Ready to connect" : "Setup needed"}</span>
       </div>
       <p className="mt-1 text-sm text-slate-500">
-        PRISM &gt; <Link href="/prism/docs" className="text-indigo-700 underline">GitHub Docs</Link> reads each person&apos;s repositories with their own GitHub access. Configure it with the two fields in &quot;GitHub Docs (PRISM GitHub App)&quot; on this tab; there is no other place to do so.
+        PRISM &gt; <Link href="/prism/docs" className="text-indigo-700 underline">GitHub Docs</Link> reads each person&apos;s repositories with their own GitHub access. Configure it in &quot;PRISM GitHub App&quot; below on this page; there is no other place to do so.
       </p>
       <dl className="mt-4 grid gap-2 text-sm sm:grid-cols-3">
         <div>

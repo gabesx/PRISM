@@ -1,5 +1,5 @@
 import { prisma } from "@/lib/db";
-import { readAppCredentials } from "../config";
+import { loadAppCredentials } from "../appConfig";
 import { installationToken, type FetchLike } from "./app";
 import { errorCode, PrismGithubError } from "./errors";
 import { PrismReader } from "./reader";
@@ -13,7 +13,7 @@ export type OnDemandFailure = "not_configured" | "permissions" | "rate_limited" 
 export type ReaderResult = { ok: true; reader: PrismReader; fullName: string } | { ok: false; reason: OnDemandFailure };
 
 export async function readerForRepository(repositoryId: number, deps: { fetch?: FetchLike; sleep?: (ms: number) => Promise<void>; now?: () => number } = {}): Promise<ReaderResult> {
-  const creds = readAppCredentials();
+  const creds = await loadAppCredentials();
   if (!creds.ok) return { ok: false, reason: "not_configured" };
   const repo = await prisma.prismRepository.findFirst({ where: { id: repositoryId, status: "onboarded", installation: { status: "active" } }, select: { fullName: true, installation: { select: { githubId: true, permissions: true } } } });
   if (!repo) return { ok: false, reason: "not_found" };

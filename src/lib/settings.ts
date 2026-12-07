@@ -7,7 +7,7 @@ import { decryptSecret, encryptSecret } from "@/lib/secretBox";
 // remain env-only.
 const SETTING_DEFAULTS: Record<string, unknown> = {
   // PRISM (GitHub integration). OFF until switched on in Settings: while off, pages say so, APIs and the webhook answer 404 and
-  // nothing is fetched. The account is the one GitHub organisation/user whose App installation is trusted. The App id, key and webhook secret are env-only.
+  // nothing is fetched. The account is the one GitHub organisation/user whose App installation is trusted.
   "prism.enabled": false,
   "prism.github.account_login": "",
   "prism.sync_enabled": false, // pull request synchronisation; also needs the read permissions on the installation
@@ -15,10 +15,14 @@ const SETTING_DEFAULTS: Record<string, unknown> = {
   "prism.docs.client_id": "",
   "prism.docs.client_secret": "",
   "prism.docs.user_link_enabled": false,
+  // The GitHub App itself (see prism/appConfig.ts): id, private key (base64 PEM) and webhook secret. The key and secret are encrypted at rest.
+  "prism.github.app_id": "",
+  "prism.github.private_key": "",
+  "prism.github.webhook_secret": "",
 };
 
 /** Keys never returned to clients; write-only via the settings API. */
-export const SECRET_SETTING_KEYS = ["prism.docs.client_secret"];
+export const SECRET_SETTING_KEYS = ["prism.docs.client_secret", "prism.github.private_key", "prism.github.webhook_secret"];
 
 // Short-lived in-process snapshot of the settings table. A single request
 // reads settings several times (config, Jira creds, cache version), each a

@@ -23,8 +23,8 @@ export const GITHUB_WEB_URL = "https://github.com";
 const PHASE_A_EXPECTED_PERMISSIONS: Readonly<Record<string, string>> = { metadata: "read" };
 
 /**
- * Phase B (pull request sync) is read-only too: Phase A's set plus Pull requests, Checks and Commit statuses, each read. Nothing else is approved:
- * no Contents, Issues, Members, Administration or any write level. An installation must hold EXACTLY one of the two sets (see health.ts).
+ * Phase B (pull request sync) is read-only too: Phase A's set plus Pull requests, Checks and Commit statuses, each read. Nothing else is approved
+ * except the read-only extras health.ts accepts (Contents, Artifact metadata): no Issues, Members, Administration or any write level. An installation must hold EXACTLY one of the two sets (see health.ts).
  */
 const PHASE_B_EXPECTED_PERMISSIONS: Readonly<Record<string, string>> = { metadata: "read", pull_requests: "read", checks: "read", statuses: "read" };
 export const APPROVED_PERMISSION_SETS = { A: PHASE_A_EXPECTED_PERMISSIONS, B: PHASE_B_EXPECTED_PERMISSIONS } as const;

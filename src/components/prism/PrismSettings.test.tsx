@@ -26,8 +26,8 @@ describe("PrismSettings markup (server render)", () => {
     expect(html).toContain("contents:write");
     expect(html).toContain("forbidden");
   });
-  it("reports the deployment values as present or missing, never their content", () => {
-    expect(html).toContain("set in the environment");
+  it("reports the App credentials as present or missing, never their content", () => {
+    expect(html).toContain("<dd>set</dd>");
     expect(html).toContain("missing");
     expect(html).not.toMatch(/PRIVATE KEY|PRISM_GITHUB|webhook-secret/);
   });
