@@ -48,9 +48,12 @@ next-env.d.ts
 
 # Agent skills (installed via `skills` CLI)
 .agents/
-.claude/skills/
 skills-lock.json
 
 # graphify: keep the audit report, ignore cache and generated graph binaries
 graphify-out/*
 !graphify-out/GRAPH_REPORT.md
+
+# local AI tooling: not part of the project
+.claude/
+.cursor/
