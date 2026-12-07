@@ -1,6 +1,6 @@
 import { GITHUB_API_URL, GITHUB_ID } from "../constants";
 import { classifyFailure, PrismGithubError } from "../github/errors";
-import { parseTreeEntries, type TreeEntry } from "./paths";
+import { fileKind, parseTreeEntries, safeRepoPath, type TreeEntry } from "./paths";
 import type { FetchLike } from "./userAuth";
 
 // Read-only GitHub calls made WITH A PERSON'S OWN user token. GET only (fetch's default; no method is ever set here), fixed host, numeric repository ids in the path (an owner or name from a
@@ -143,4 +143,40 @@ export async function getTextFile(token: string, repoId: string, path: string, b
   if (typeof body.size === "number" && body.size > MAX_DOC_BYTES) throw new PrismGithubError("rejected", 413);
   if (body.encoding !== "base64" || typeof body.content !== "string") throw new PrismGithubError("rejected", 413); // encoding "none": larger than the API inlines
   return Buffer.from(body.content, "base64").toString("utf8");
+}
+
+export type CodeHit = { path: string; fragments: string[] };
+
+/** What a person may type into the search box: plain words only. No quotes, backslashes or control characters (so no GitHub search qualifier can be smuggled in), 2 to 100 characters. */
+export function cleanSearchTerm(raw: unknown): string | null {
+  if (typeof raw !== "string") return null;
+  const t = raw.replace(/[\u0000-\u001f\u007f"\\]/g, " ").replace(/\s+/g, " ").trim();
+  return t.length >= 2 && t.length <= 100 ? t : null;
+}
+
+/**
+ * GitHub code search over ONE repository's default branch, Markdown only, with this person's token (so it only ever finds what they can read). The term
+ * is sent as one quoted phrase, and the repository qualifier is built here from GitHub's own full name, never from client input.
+ */
+export async function searchMarkdown(token: string, fullName: string, term: string, deps: Deps = {}): Promise<CodeHit[]> {
+  if (!/^[A-Za-z0-9._-]{1,100}\/[A-Za-z0-9._-]{1,100}$/.test(fullName)) throw new PrismGithubError("not_found", 404);
+  const q = `"${term}" repo:${fullName} extension:md`;
+  let res: Response;
+  try {
+    res = await get(`/search/code?q=${encodeURIComponent(q)}&per_page=20`, token, deps, "application/vnd.github.text-match+json");
+  } catch (e) {
+    if (e instanceof PrismGithubError && e.kind === "rejected" && e.status === 422) return []; // GitHub cannot search this repository (empty, or not indexed yet)
+    throw e;
+  }
+  const body = (await res.json().catch(() => null)) as { items?: unknown } | null;
+  if (!body || !Array.isArray(body.items)) throw new PrismGithubError("rejected", 200);
+  const out: CodeHit[] = [];
+  for (const raw of body.items as { path?: unknown; repository?: { full_name?: unknown }; text_matches?: { fragment?: unknown }[] }[]) {
+    const path = safeRepoPath(raw?.path);
+    if (!path || fileKind(path) !== "markdown") continue;
+    if (typeof raw.repository?.full_name !== "string" || raw.repository.full_name.toLowerCase() !== fullName.toLowerCase()) continue;
+    const fragments = (Array.isArray(raw.text_matches) ? raw.text_matches : []).map((m) => (typeof m?.fragment === "string" ? m.fragment.replace(/\s+/g, " ").trim().slice(0, 240) : "")).filter(Boolean).slice(0, 2);
+    out.push({ path, fragments });
+  }
+  return out;
 }

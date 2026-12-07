@@ -6,7 +6,7 @@ import { connectionState } from "@/lib/prism/docs/connection";
 import { listUserRepositories } from "@/lib/prism/docs/github";
 import { buildTree, isOpenableIn, isTextKind, nearestVisibleDir, safeRepoPath, visibleEntries, type DocsTab, type TreeEntry } from "@/lib/prism/docs/paths";
 import { checkDocPath, docsScope, readDocument, readTree, withDocs, type DocsFailure } from "@/lib/prism/docs/service";
-import { isGithubId } from "@/lib/prism/constants";
+import { GITHUB_WEB_URL, isGithubId } from "@/lib/prism/constants";
 import DocMarkdown, { docHref } from "./DocMarkdown";
 import { docsLinkingEnabled } from "@/lib/prism/flags";
 import DocsWorkspace from "./DocsWorkspace";
@@ -14,6 +14,9 @@ import { CsvView, ImageView, JsonView, PdfView } from "./FileViewers";
 import FileTree from "./FileTree";
 import RepoPicker from "./RepoPicker";
 import BranchPicker from "./BranchPicker";
+import DocSearch from "./DocSearch";
+import { mentionedPullRequests } from "@/lib/prism/docs/markdownPlugins";
+import { syncedPullRequests } from "@/lib/prism/docs/prLinks";
 import { isSafeRef } from "@/lib/prism/docs/github";
 
 type SP = Record<string, string | string[] | undefined>;
@@ -27,7 +30,7 @@ function fenced(lang: string, text: string): string {
 }
 const fileSrc = (repoId: string, path: string, ref: string | null) => `/api/prism/docs/file?${new URLSearchParams({ repositoryId: repoId, path, ...(ref ? { ref } : {}) })}`;
 /** The same file on github.com: fixed host, the repository's own full name, branch and path percent-encoded segment by segment. */
-const githubUrl = (fullName: string, branch: string, path: string) => `https://github.com/${fullName}/blob/${branch.split("/").map(encodeURIComponent).join("/")}/${path.split("/").map(encodeURIComponent).join("/")}`;
+const githubUrl = (fullName: string, branch: string, path: string) => `${GITHUB_WEB_URL}/${fullName}/blob/${branch.split("/").map(encodeURIComponent).join("/")}/${path.split("/").map(encodeURIComponent).join("/")}`;
 
 const CONNECT_ERRORS: Record<string, string> = {
   state: "The connection attempt expired or did not match this browser. Try again.",
@@ -168,6 +171,8 @@ export default async function DocsView({ repoId, docSegments, searchParams }: Do
     return q.size ? `${base}?${q.toString()}` : base;
   };
 
+  const mdText = docRes?.ok && doc?.ok && (doc.kind === "markdown") ? docRes.value.markdown : "";
+  const prs = await syncedPullRequests(repository.id, mentionedPullRequests(mdText));
   const openable = new Set(entries.filter((e) => e.openable).map((e) => e.path));
   const docOk = doc?.ok && isOpenableIn(entries, doc.path);
   const activePath = doc?.ok ? doc.path : null;
@@ -184,6 +189,7 @@ export default async function DocsView({ repoId, docSegments, searchParams }: Do
       <div className="space-y-2.5 border-b border-slate-200 bg-white p-3">
         <RepoPicker repositories={pickerRepos} selected={repository.id} />
         <BranchPicker repoId={repository.id} current={branch} defaultBranch={repository.defaultBranch} />
+        <DocSearch repoId={repository.id} defaultBranch={repository.defaultBranch} branch={branch} />
         <div role="tablist" aria-label="View" className="grid grid-cols-2 rounded-xl border border-slate-200/70 bg-slate-100 p-1">
           {(["docs", "files"] as const).map((t) => (
             <Link key={t} role="tab" aria-selected={tab === t} href={link({ tab: t, dir: nearestVisibleDir(entries, t, dir) })} className={`rounded-lg px-2 py-1.5 text-center text-xs font-medium focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 ${tab === t ? "bg-white text-slate-900 shadow-sm" : "text-slate-600 hover:text-slate-900"}`}>
@@ -222,7 +228,7 @@ export default async function DocsView({ repoId, docSegments, searchParams }: Do
           doc.kind === "json" ? <JsonView text={docRes.value.markdown} />
           : doc.kind === "csv" ? <CsvView text={docRes.value.markdown} tab={doc.path.toLowerCase().endsWith(".tsv")} />
           : doc.kind === "yaml" || doc.kind === "sql" ? <DocMarkdown key={`${repository.id}:${branch}:${doc.path}`} markdown={fenced(doc.kind, docRes.value.markdown)} ctx={{ repoId: repository.id, docPath: doc.path, openable, ref: refQuery }} />
-          : <DocMarkdown key={`${repository.id}:${branch}:${doc.path}`} markdown={docRes.value.markdown} ctx={{ repoId: repository.id, docPath: doc.path, openable, ref: refQuery }} />
+          : <DocMarkdown key={`${repository.id}:${branch}:${doc.path}`} markdown={docRes.value.markdown} ctx={{ repoId: repository.id, docPath: doc.path, openable, ref: refQuery, repoFullName: repository.fullName, prs }} />
         ) : null}
       </DocsWorkspace>
     </div>

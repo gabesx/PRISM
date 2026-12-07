@@ -122,3 +122,60 @@ describe("DocMarkdown callouts, collapsible sections and code copy", () => {
     expect(out).toContain('aria-label="Enlarge: pic"');
   });
 });
+
+describe("DocMarkdown footnotes, math and autolinks", () => {
+  const rctx = { ...ctx, repoFullName: "allofresh/web", prs: { 12: 345 } };
+  const rhtml = (md: string) => renderToStaticMarkup(<DocMarkdown markdown={md} ctx={rctx} />);
+
+  it("renders footnotes with a reference and a list that links back", () => {
+    const out = html("Claim[^1].\n\n[^1]: The source.");
+    expect(out).toContain("<sup>");
+    expect(out).toContain("The source.");
+    expect(out).toMatch(/href="#[^"]*fn-1"/);
+    expect(out).toMatch(/href="#[^"]*fnref-1"/);
+  });
+  it("typesets $$ math, ```math blocks and display math with KaTeX, and leaves a price like $5 and $10 alone", () => {
+    expect(html("Inline $$x^2$$ here")).toContain("katex");
+    expect(html("$$\n\\int_0^1 x\\,dx\n$$")).toContain("katex-display");
+    expect(html("```math\na^2+b^2=c^2\n```")).toContain("katex");
+    const prices = html("It costs $5 and $10 today.");
+    expect(prices).not.toContain("katex");
+    expect(prices).toContain("$5 and $10");
+  });
+  it("refuses KaTeX's link and url commands", () => {
+    const out = html("$$\\href{javascript:alert(1)}{x}$$");
+    expect(out).not.toContain("<a "); // the command is shown as an error, never as a link
+    expect(out).not.toMatch(/href="javascript/i);
+  });
+  it("links #123 to the synchronised pull request in PRISM, other numbers to GitHub, @users and commit-looking hashes to GitHub", () => {
+    const out = rhtml("See #12 and #99, thanks @octo-cat. Fixed in a1b2c3d4e5f6a7b8. Not a link: mail me@x.com, 1234567, deadbeef, `#12`, C#5.");
+    expect(out).toContain('href="/prism/pull-requests/345"');
+    expect(out).toContain('href="https://github.com/allofresh/web/issues/99"');
+    expect(out).toContain('href="https://github.com/octo-cat"');
+    expect(out).toContain('href="https://github.com/allofresh/web/commit/a1b2c3d4e5f6a7b8"');
+    expect(out).toContain(">a1b2c3d<"); // long hashes are shown short
+    expect(out).not.toContain("github.com/x.com");
+    expect(out).not.toContain("commit/1234567");
+    expect(out).not.toContain("commit/deadbeef");
+    expect(out).toContain("<code");
+    expect(out.match(/\/prism\/pull-requests\/345/g)).toHaveLength(1); // the #12 inside `code` is not linked
+  });
+  it("does nothing special without a repository name (no ctx.repoFullName)", () => {
+    expect(html("See #12")).not.toContain("<a ");
+  });
+});
+
+describe("DocMarkdown SQL relationships", () => {
+  it("adds a relationship diagram below the table cards when tables reference each other", () => {
+    const sql = "```sql\nCREATE TABLE users (id UUID PRIMARY KEY);\nCREATE TABLE events (id UUID PRIMARY KEY, owner UUID REFERENCES users(id));\n```";
+    const out = renderToStaticMarkup(<DocMarkdown markdown={sql} ctx={ctx} />);
+    expect(out).toContain(">users</caption>");
+    expect(out).toContain(">events</caption>");
+    expect(out).toContain("Drawing diagram"); // the Mermaid ER diagram, drawn in the browser
+    expect(out).toContain("erDiagram");
+  });
+  it("adds no diagram when nothing references anything", () => {
+    const out = renderToStaticMarkup(<DocMarkdown markdown={"```sql\nCREATE TABLE a (x int);\nCREATE TABLE b (y int);\n```"} ctx={ctx} />);
+    expect(out).not.toContain("erDiagram");
+  });
+});

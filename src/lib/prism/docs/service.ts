@@ -2,7 +2,7 @@ import { PrismGithubError } from "../github/errors";
 import { loadDocsAuthConfig, type UserAuthConfig } from "./credentials";
 import { docsInstallation } from "./installation";
 import { markNeedsReconnect, markOk, userToken } from "./connection";
-import { getRawFile, getRepository, isSafeRef, listBranches, getTextFile, getTree, MAX_IMAGE_BYTES, type DocsRepository, type Deps, type RepoTree } from "./github";
+import { getRawFile, getRepository, isSafeRef, listBranches, searchMarkdown, type CodeHit, getTextFile, getTree, MAX_IMAGE_BYTES, type DocsRepository, type Deps, type RepoTree } from "./github";
 import { embeddedImagePaths } from "./references";
 import { fileKind, imageContentType, safeRepoPath, type FileKind } from "./paths";
 
@@ -85,6 +85,12 @@ export async function readTree(c: DocsCtx, repoId: string, ref?: string | null, 
   const repository = await repositoryFor(c, repoId, deps);
   const branch = branchOf(repository, ref);
   return { repository, branch, tree: await getTree(c.token, repository.id, branch, deps) };
+}
+
+/** Full-text search of one repository's Markdown (default branch), with this person's own token. */
+export async function readSearch(c: DocsCtx, repoId: string, term: string, deps: Deps = {}): Promise<{ repository: DocsRepository; hits: CodeHit[] }> {
+  const repository = await repositoryFor(c, repoId, deps);
+  return { repository, hits: await searchMarkdown(c.token, repository.fullName, term, deps) };
 }
 
 /** The branches this person can see for one repository, default first. */

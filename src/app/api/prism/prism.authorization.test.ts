@@ -73,6 +73,7 @@ const calls: Call[] = [
   { name: "docs document", need: "access", offSwitch: "404", load: () => import("./docs/document/route"), method: "GET", url: "docs/document?repositoryId=1&path=README.md", touched: sum(data.docs) },
   { name: "docs image", need: "access", offSwitch: "404", load: () => import("./docs/image/route"), method: "GET", url: "docs/image?repositoryId=1&doc=README.md&path=a.png", touched: sum(data.docs) },
   { name: "docs branches", need: "access", offSwitch: "404", load: () => import("./docs/branches/route"), method: "GET", url: "docs/branches?repositoryId=1", touched: sum(data.docs) },
+  { name: "docs search", need: "access", offSwitch: "404", load: () => import("./docs/search/route"), method: "GET", url: "docs/search?repositoryId=1&q=guide", touched: sum(data.docs) },
   { name: "docs file", need: "access", offSwitch: "404", load: () => import("./docs/file/route"), method: "GET", url: "docs/file?repositoryId=1&path=a.png", touched: sum(data.docs) },
   { name: "sync now", need: "manage", offSwitch: "404", load: () => import("./sync/route"), method: "POST", url: "sync", touched: sum(data.reconcile) },
   { name: "my repositories", need: "access", offSwitch: "404", load: () => import("./me/repositories/route"), method: "GET", url: "me/repositories", touched: sum(data.readable) },

@@ -27,3 +27,28 @@ describe("parseCreateTables", () => {
     expect(parseCreateTables("CREATE TABLE broken (x int")).toEqual([]);
   });
 });
+
+import { erDiagram } from "./sqlTables";
+describe("references and erDiagram", () => {
+  it("reads inline REFERENCES, table-level FOREIGN KEY and ALTER TABLE ... ADD FOREIGN KEY", () => {
+    const t = parseCreateTables(`
+      CREATE TABLE users (id UUID PRIMARY KEY);
+      CREATE TABLE events (id UUID PRIMARY KEY, owner UUID REFERENCES public.users(id), org_id INT, host INT, FOREIGN KEY (org_id) REFERENCES orgs (id) ON DELETE CASCADE);
+      ALTER TABLE ONLY events ADD CONSTRAINT fk_host FOREIGN KEY (host) REFERENCES users(id);`);
+    const events = t.find((x) => x.name === "events")!;
+    expect(events.columns.map((c) => [c.name, c.references?.table, c.references?.column ?? null])).toEqual([["id", undefined, null], ["owner", "users", "id"], ["org_id", "orgs", "id"], ["host", "users", "id"]]);
+    expect(events.columns.find((c) => c.name === "host")!.keys).toContain("FK");
+  });
+  it("draws only relations between tables of the block, one-to-one when the key is unique, and returns null when there are none", () => {
+    const t = parseCreateTables(`CREATE TABLE users (id UUID PRIMARY KEY);
+      CREATE TABLE events (id UUID PRIMARY KEY, owner UUID NOT NULL REFERENCES users(id), org INT REFERENCES orgs(id));
+      CREATE TABLE profiles (user_id UUID UNIQUE REFERENCES users(id));`);
+    const d = erDiagram(t)!;
+    expect(d.startsWith("erDiagram")).toBe(true);
+    expect(d).toContain('users ||--o{ events : "owner"');
+    expect(d).toContain('users ||--o| profiles : "user_id"');
+    expect(d).not.toContain("orgs");
+    expect(d).toContain("UUID id PK");
+    expect(erDiagram(parseCreateTables("CREATE TABLE a (x int); CREATE TABLE b (y int);"))).toBeNull();
+  });
+});
