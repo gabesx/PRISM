@@ -1,3 +1,4 @@
+import { EmptyState } from "@/components/prism/EmptyState";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { prismPageUser } from "@/lib/prism/gate";
@@ -24,21 +25,24 @@ const CONNECT_ERRORS: Record<string, string> = {
   exchange_failed: "GitHub could not complete the connection. Try again.",
 };
 
-const Pad = ({ children }: { children: React.ReactNode }) => <div className="mx-auto max-w-3xl space-y-4 p-4 sm:p-6">{children}</div>;
-
-function Panel({ title, children }: { title: string; children?: React.ReactNode }) {
-  return (
-    <div className="rounded-xl border border-slate-200 bg-white p-6">
-      <h1 className="text-base font-semibold text-slate-900">{title}</h1>
-      {children && <div className="mt-2 space-y-3 text-sm text-slate-600">{children}</div>}
+// The page for every state without the reading workspace: the same title and subtitle as the pull request pages, then the card.
+const Pad = ({ children }: { children: React.ReactNode }) => (
+  <div className="space-y-4 p-4 sm:p-6 lg:px-10 lg:py-8">
+    <div>
+      <h1 className="text-3xl font-bold tracking-tight text-slate-900">GitHub Docs</h1>
+      <p className="mt-1.5 text-base text-slate-500">Markdown Documents of your GitHub repositories</p>
     </div>
-  );
-}
-// Linking happens in one place: Settings. A plain link on purpose; the connect route itself is started from there.
+    {children}
+  </div>
+);
+
+// The same card as the empty pull request list (artwork, title, text): one look for "nothing to show here yet" across the app.
+const Panel = ({ title, children }: { title: string; children?: React.ReactNode }) => <EmptyState title={title}>{children}</EmptyState>;
+// A plain anchor on purpose: the connect route answers with a redirect to github.com, which a client-side <Link> must not try to prefetch.
 const ConnectLink = ({ label }: { label: string }) => (
-  <Link href="/settings?tab=integrations" className="inline-block rounded-lg bg-slate-900 px-3 py-2 text-sm font-medium text-white hover:bg-slate-700 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500">
+  <a href={`/api/prism/docs/connect?next=${encodeURIComponent("/prism/docs")}`} className="inline-block rounded-lg bg-slate-900 px-3 py-2 text-sm font-medium text-white hover:bg-slate-700 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500">
     {label}
-  </Link>
+  </a>
 );
 
 function FailurePanel({ f, contentsHint }: { f: DocsFailure; contentsHint?: boolean }) {
@@ -46,7 +50,7 @@ function FailurePanel({ f, contentsHint }: { f: DocsFailure; contentsHint?: bool
     return (
       <Panel title={f.code === "reconnect" ? "Reconnect GitHub" : "Connect GitHub"}>
         <p>{f.message}</p>
-        <ConnectLink label={f.code === "reconnect" ? "Open Settings to reconnect" : "Link GitHub in Settings"} />
+        <ConnectLink label={f.code === "reconnect" ? "Reconnect GitHub" : "Link GitHub account"} />
       </Panel>
     );
   }
@@ -76,23 +80,23 @@ export default async function DocsView({ repoId, docSegments, searchParams }: Do
 
   const scope = await docsScope();
   if (!scope) {
-    return <Pad>{notice}<Panel title="GitHub Docs is not set up"><p>An administrator can finish the setup in Settings &gt; GitHub (&quot;GitHub Docs (PRISM GitHub App)&quot;), where the remaining steps are listed.</p></Panel></Pad>;
+    return <Pad>{notice}<Panel title="GitHub Docs isn&apos;t available yet"><p>GitHub Docs only lists pull requests from repositories an administrator has connected. None are connected so far, so there is nothing to display. Ask your PRISM administrator to add the repositories you work in.</p></Panel></Pad>;
   }
   const linking = await docsLinkingEnabled();
   const conn = await connectionState(user.id);
-  if (conn.status === "none") return <Pad>{notice}<Panel title="Connect GitHub">{linking ? <><p>Link your GitHub account in Settings &gt; Integrations to read the Markdown documents of the repositories you can access. PRISM only reads: it never changes anything on GitHub.</p><ConnectLink label="Link GitHub in Settings" /></> : <p>GitHub Docs needs each person to link their own GitHub account, and linking is switched off right now. An administrator can switch it on in Settings &gt; GitHub.</p>}</Panel></Pad>;
-  if (conn.status === "needs_reconnect") return <Pad>{notice}{linking ? <FailurePanel f={{ status: 401, code: "reconnect", message: "Your GitHub connection has expired or was revoked." }} /> : <Panel title="GitHub link expired"><p>Your GitHub link has expired or was revoked, and linking is switched off right now. An administrator can switch it on in Settings &gt; GitHub.</p></Panel>}</Pad>;
+  if (conn.status === "none") return <Pad>{notice}<Panel title="Connect GitHub">{linking ? <><p>Link your GitHub account to read the Markdown documents of the repositories you can access. PRISM only reads: it never changes anything on GitHub.</p><ConnectLink label="Link GitHub account" /></> : <p>GitHub Docs needs each person to link their own GitHub account, and linking is switched off right now. Ask your administrator to switch it on.</p>}</Panel></Pad>;
+  if (conn.status === "needs_reconnect") return <Pad>{notice}{linking ? <FailurePanel f={{ status: 401, code: "reconnect", message: "Your GitHub connection has expired or was revoked." }} /> : <Panel title="GitHub link expired"><p>Your GitHub link has expired or was revoked, and linking is switched off right now. Ask your administrator to switch it on.</p></Panel>}</Pad>;
 
   const repos = await withDocs(user.id, "list", (c) => listUserRepositories(c.token, c.scope.installationId, c.scope.org));
   if (!repos.ok) return <Pad>{notice}<FailurePanel f={repos.failure} /></Pad>;
   const list = repos.value.repositories;
 
   const accountPill = (
-    <Link href="/settings?tab=integrations" title="Manage your GitHub link in Settings" className="inline-flex items-center gap-1.5 rounded-full border border-slate-200 bg-white px-2.5 py-1 text-xs font-medium text-slate-700 shadow-sm hover:bg-slate-50 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500">
+    <span title="Manage your GitHub link from your name at the bottom of the sidebar" className="inline-flex items-center gap-1.5 rounded-full border border-slate-200 bg-white px-2.5 py-1 text-xs font-medium text-slate-700 shadow-sm">
       <span aria-hidden="true" className="h-2 w-2 rounded-full bg-emerald-500" />
       <span className="hidden sm:inline">Connected as</span> <strong className="font-semibold text-slate-900">@{conn.githubLogin}</strong>
       <span className="hidden text-emerald-700 md:inline">· Read-only</span>
-    </Link>
+    </span>
   );
   const pickerRepos = list.map((r) => ({ id: r.id, fullName: r.fullName }));
   const header = (

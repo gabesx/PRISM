@@ -107,11 +107,11 @@ export default function PrismSettings({ initialHealth }: { initialHealth: Health
         <dl className="mt-4 grid gap-2 text-sm sm:grid-cols-3">
           <div>
             <dt className="text-slate-500">App id and private key</dt>
-            <dd>{health.config.appId && health.config.privateKey ? "set in the environment" : "missing"}</dd>
+            <dd>{health.config.appId && health.config.privateKey ? "set" : "missing"}</dd>
           </div>
           <div>
             <dt className="text-slate-500">Webhook secret</dt>
-            <dd>{health.config.webhookSecret ? "set in the environment" : "missing"}</dd>
+            <dd>{health.config.webhookSecret ? "set" : "missing"}</dd>
           </div>
           <div>
             <dt className="text-slate-500">Webhook inbox</dt>

@@ -1,3 +1,4 @@
+import { EmptyState } from "@/components/prism/EmptyState";
 import Link from "next/link";
 import { IDENTITY_MESSAGES } from "@/lib/prism/pulls/messages";
 import { VIEW_PATHS, VIEW_TITLES } from "@/lib/prism/pulls/http";
@@ -76,12 +77,12 @@ export default function PrList({ result, facets, now }: { result: ListResult; fa
   return (
     <div className="space-y-4">
       <div>
-        <h1 className="text-xl font-semibold text-slate-900">{VIEW_TITLES[result.view]}</h1>
-        <p className="mt-1 text-sm text-slate-500">{SUBTITLE[result.view]}</p>
+        <h1 className="text-3xl font-bold tracking-tight text-slate-900">{VIEW_TITLES[result.view]}</h1>
+        <p className="mt-1.5 text-base text-slate-500">{SUBTITLE[result.view]}</p>
       </div>
 
       {!result.hasAccess ? (
-        <Notice tone="info" title="No repositories are onboarded yet.">Onboard repositories in Settings.</Notice>
+        <EmptyState title="No repositories to show yet">PRISM only lists pull requests from repositories an administrator has connected. None are connected so far, so there is nothing to display. Ask your PRISM administrator to add the repositories you work in.</EmptyState>
       ) : (
         <>
           <FreshnessNotice freshness={result.freshness} now={now} />

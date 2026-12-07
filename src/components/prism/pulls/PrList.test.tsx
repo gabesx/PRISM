@@ -59,7 +59,7 @@ describe("PrList", () => {
   });
   it("says so when there is no access, instead of an empty list", () => {
     const html = render(result({ hasAccess: false, items: [], counts: { open: 0, closed: 0 } }));
-    expect(html).toContain("No repositories are onboarded yet.");
+    expect(html).toContain("No repositories to show yet");
     expect(html).not.toContain('role="search"');
   });
   it("says why a personal view is empty when the GitHub account is not linked (and shows no list)", () => {

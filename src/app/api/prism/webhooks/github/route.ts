@@ -1,7 +1,7 @@
 import { after, NextRequest, NextResponse } from "next/server";
 import { clientIp } from "@/lib/clientIp";
 import { hitRateLimit } from "@/lib/rateLimit";
-import { readWebhookSecrets } from "@/lib/prism/config";
+import { loadWebhookSecrets } from "@/lib/prism/appConfig";
 import { isPullRequestEvent, MAX_WEBHOOK_BYTES } from "@/lib/prism/constants";
 import { prismEnabled, syncEnabled } from "@/lib/prism/flags";
 import { recordDelivery } from "@/lib/prism/inbox";
@@ -20,7 +20,7 @@ const DELIVERY_ID = /^[0-9a-fA-F-]{36}$/;
 
 export async function POST(req: NextRequest) {
   if (!(await prismEnabled())) return reply({ success: false }, 404);
-  const secrets = readWebhookSecrets();
+  const secrets = await loadWebhookSecrets();
   if (secrets.length === 0) return reply({ success: false, message: "Webhooks are not configured." }, 503);
 
   const declared = Number(req.headers.get("content-length") ?? "0");

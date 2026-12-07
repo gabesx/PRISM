@@ -1,4 +1,4 @@
-import { readAppCredentials } from "../config";
+import { loadAppCredentials } from "../appConfig";
 import { syncEnabled } from "../flags";
 import type { FetchLike } from "../github/app";
 import { hourlySync, processQueue, type QueueResult, type TickResult } from "./engine";
@@ -12,14 +12,14 @@ import { purgeInaccessible, purgeOrphanChecks, type PurgeResult } from "./purge"
 export type MinuteResult = { queue: QueueResult } | null;
 export async function syncMinuteTick(fetchImpl?: FetchLike): Promise<MinuteResult> {
   if (!(await syncEnabled())) return null;
-  const c = readAppCredentials();
+  const c = await loadAppCredentials();
   if (!c.ok) return null;
   return { queue: await processQueue({ creds: c.creds, fetch: fetchImpl }) };
 }
 
 export async function syncHourlyTick(fetchImpl?: FetchLike): Promise<TickResult | null> {
   if (!(await syncEnabled())) return null;
-  const c = readAppCredentials();
+  const c = await loadAppCredentials();
   if (!c.ok) return null;
   return hourlySync({ creds: c.creds, fetch: fetchImpl });
 }

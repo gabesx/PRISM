@@ -166,7 +166,10 @@ export function SettingsSaveBar({
   const tone = state === "error" ? "text-red-700" : state === "unsaved" ? "text-amber-800" : state === "saved" && message ? "text-emerald-700" : "text-slate-600";
   const iconTone = state === "error" ? "text-red-600" : state === "unsaved" ? "text-amber-600" : "text-emerald-600";
   return (
-    <div className="sticky bottom-4 z-20 mt-6 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-200 bg-white px-4 py-3 shadow-lg shadow-slate-900/5">
+    // Floats at the bottom of the screen the whole time. It is fixed (a sticky bar would scroll away once its form ends) and lines up with the page column:
+    // it starts after the sidebar (--sb-eff) and uses the same side padding and 1180px width as PrismFrame's content. The page leaves room below (pb-28).
+    <div className="pointer-events-none fixed inset-x-0 bottom-4 z-30 px-4 lg:left-[var(--sb-eff)] lg:px-10">
+    <div className="pointer-events-auto mx-auto flex max-w-[1180px] flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-200 bg-white px-4 py-3 shadow-lg shadow-slate-900/10">
       <p role="status" aria-live="polite" className={`flex min-w-0 items-center gap-2.5 text-sm ${tone}`}>
         <svg aria-hidden="true" viewBox="0 0 24 24" className={`h-5 w-5 shrink-0 ${iconTone}`} fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
           <path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2Z" />
@@ -182,6 +185,7 @@ export function SettingsSaveBar({
       >
         Save settings
       </button>
+    </div>
     </div>
   );
 }

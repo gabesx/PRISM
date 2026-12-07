@@ -1,6 +1,7 @@
 import { prisma } from "@/lib/db";
 import { recordSecurityEvent } from "@/lib/audit/security";
-import { configStatus, readAppCredentials, type PrismAppCredentials } from "./config";
+import { loadAppCredentials, loadConfigStatus } from "./appConfig";
+import type { PrismAppCredentials } from "./config";
 import { PRISM_ENABLED_KEY, PRISM_SYNC_ENABLED_KEY } from "./constants";
 import { allowedAccountLogin } from "./flags";
 import { createAppJwt, forgetInstallationToken, installationToken, type FetchLike } from "./github/app";
@@ -175,9 +176,9 @@ export async function runReconciliation(deps: ReconcileDeps): Promise<ReconcileS
   }
 }
 
-/** Reconcile using the deployment's credentials. Returns `not_configured` (and does nothing) when they are missing or unusable. */
+/** Reconcile using the saved (or deployment) credentials. Returns `not_configured` (and does nothing) when they are missing or unusable. */
 export async function runReconciliationFromEnv(fetchImpl?: FetchLike): Promise<ReconcileSummary> {
-  const c = readAppCredentials();
+  const c = await loadAppCredentials();
   if (!c.ok) return { ok: false, error: c.problem, installations: 0, failed: 0 };
   return runReconciliation({ creds: c.creds, fetch: fetchImpl });
 }
@@ -186,7 +187,7 @@ export type HealthSnapshot = {
   state: HealthState;
   reasons: string[];
   enabled: boolean;
-  config: ReturnType<typeof configStatus>;
+  config: Awaited<ReturnType<typeof loadConfigStatus>>;
   accountLogin: string;
   installations: {
     id: number;
@@ -219,7 +220,7 @@ export async function healthSnapshot(now: Date = new Date(), env: NodeJS.Process
     prisma.prismRepository.groupBy({ by: ["status"], _count: { _all: true } }),
     inboxStats(now),
   ]);
-  const config = configStatus(env);
+  const config = await loadConfigStatus(env);
   const mapped = installs.map((i) => {
     let permissions: Record<string, string> = {};
     try {
