@@ -5,7 +5,7 @@ import { decryptSecret, encryptSecret } from "@/lib/secretBox";
 // Stored as JSON in the `settings` table. The API tokens in
 // SECRET_SETTING_KEYS are encrypted at rest (see secretBox.ts); ops flags
 // remain env-only.
-export const SETTING_DEFAULTS: Record<string, unknown> = {
+const SETTING_DEFAULTS: Record<string, unknown> = {
   // PRISM (GitHub integration). OFF until switched on in Settings: while off, pages say so, APIs and the webhook answer 404 and
   // nothing is fetched. The account is the one GitHub organisation/user whose App installation is trusted. The App id, key and webhook secret are env-only.
   "prism.enabled": false,
@@ -19,8 +19,6 @@ export const SETTING_DEFAULTS: Record<string, unknown> = {
 
 /** Keys never returned to clients; write-only via the settings API. */
 export const SECRET_SETTING_KEYS = ["prism.docs.client_secret"];
-
-const CACHE_VERSION_KEY = "performance.cache_version";
 
 // Short-lived in-process snapshot of the settings table. A single request
 // reads settings several times (config, Jira creds, cache version), each a
@@ -96,16 +94,4 @@ export async function setSetting(key: string, value: unknown): Promise<void> {
 export async function getAllSettings(): Promise<Record<string, unknown>> {
   // shallow copy — callers mutate the result (e.g. token redaction)
   return { ...(await loadSettings()) };
-}
-
-export async function getCacheVersion(): Promise<number> {
-  const parsed = Number((await loadSettings())[CACHE_VERSION_KEY]);
-  return Number.isFinite(parsed) ? parsed : 1;
-}
-
-// PRD §9 — invalidation = bump the global version, never enumerate keys.
-export async function bumpCacheVersion(): Promise<number> {
-  const next = (await getCacheVersion()) + 1;
-  await setSetting(CACHE_VERSION_KEY, next);
-  return next;
 }

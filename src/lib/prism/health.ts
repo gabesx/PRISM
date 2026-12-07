@@ -50,7 +50,7 @@ export type HealthInput = {
 };
 
 export const STALE_OK_MS = 3 * 3_600_000;
-export const STUCK_INBOX_SECONDS = 15 * 60;
+const STUCK_INBOX_SECONDS = 15 * 60;
 
 /** One word and the reasons behind it (shown to the administrator; no secrets, only names and counts). */
 export function judgeHealth(i: HealthInput): { state: HealthState; reasons: string[] } {

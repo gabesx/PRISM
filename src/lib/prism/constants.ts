@@ -14,22 +14,19 @@ export type GrantLevel = (typeof GRANT_LEVELS)[number];
 export const REPOSITORY_STATUSES = ["discovered", "onboarded", "disabled", "removed"] as const;
 export type RepositoryStatus = (typeof REPOSITORY_STATUSES)[number];
 
-export const INSTALLATION_STATUSES = ["active", "suspended", "uninstalled"] as const;
-export type InstallationStatus = (typeof INSTALLATION_STATUSES)[number];
-
 /** The one GitHub API host PRISM talks to. Fixed in code: never read from settings, a request or the environment (no proxying, no SSRF). */
 export const GITHUB_API_URL = "https://api.github.com";
 /** The web address of GitHub, used only to build links a person can click (never requested by the server). */
 export const GITHUB_WEB_URL = "https://github.com";
 
 /** Phase A is read-only: the installation may hold exactly this. Any other permission, or a higher level, turns the health check red. */
-export const PHASE_A_EXPECTED_PERMISSIONS: Readonly<Record<string, string>> = { metadata: "read" };
+const PHASE_A_EXPECTED_PERMISSIONS: Readonly<Record<string, string>> = { metadata: "read" };
 
 /**
  * Phase B (pull request sync) is read-only too: Phase A's set plus Pull requests, Checks and Commit statuses, each read. Nothing else is approved:
  * no Contents, Issues, Members, Administration or any write level. An installation must hold EXACTLY one of the two sets (see health.ts).
  */
-export const PHASE_B_EXPECTED_PERMISSIONS: Readonly<Record<string, string>> = { metadata: "read", pull_requests: "read", checks: "read", statuses: "read" };
+const PHASE_B_EXPECTED_PERMISSIONS: Readonly<Record<string, string>> = { metadata: "read", pull_requests: "read", checks: "read", statuses: "read" };
 export const APPROVED_PERMISSION_SETS = { A: PHASE_A_EXPECTED_PERMISSIONS, B: PHASE_B_EXPECTED_PERMISSIONS } as const;
 export type PermissionSetName = keyof typeof APPROVED_PERMISSION_SETS;
 
@@ -38,9 +35,9 @@ export const PHASE_A_TOKEN_PERMISSIONS = { metadata: "read" } as const;
 export const PHASE_B_TOKEN_PERMISSIONS = { metadata: "read", pull_requests: "read", checks: "read", statuses: "read" } as const;
 
 /** Webhook events Phase A accepts. Anything else is not stored and not processed. */
-export const INSTALLATION_EVENTS = ["ping", "installation", "installation_repositories"] as const;
+const INSTALLATION_EVENTS = ["ping", "installation", "installation_repositories"] as const;
 /** Pull request events: accepted only while pull request sync is switched on. They carry no content here, only "this pull request changed". */
-export const PULL_REQUEST_EVENTS = ["pull_request", "pull_request_review", "pull_request_review_comment", "pull_request_review_thread", "issue_comment", "check_run", "check_suite", "status"] as const;
+const PULL_REQUEST_EVENTS = ["pull_request", "pull_request_review", "pull_request_review_comment", "pull_request_review_thread", "issue_comment", "check_run", "check_suite", "status"] as const;
 export const ACCEPTED_EVENTS = [...INSTALLATION_EVENTS, ...PULL_REQUEST_EVENTS] as const;
 export type AcceptedEvent = (typeof ACCEPTED_EVENTS)[number];
 export const isPullRequestEvent = (e: string): boolean => (PULL_REQUEST_EVENTS as readonly string[]).includes(e);

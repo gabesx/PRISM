@@ -10,8 +10,3 @@ type U = Pick<User, "role">;
 export function hasCapability(user: U, capability: PrismCapability): boolean {
   return hasPermission(user, capability);
 }
-
-/** True for anyone who may see the PRISM menu at all. */
-export function canSeePrism(user: U): boolean {
-  return hasCapability(user, "prism_access") || hasCapability(user, "prism_manage");
-}

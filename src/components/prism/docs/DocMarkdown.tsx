@@ -26,7 +26,7 @@ const textOf = (n: HastNode | undefined): string => (!n ? "" : n.type === "text"
 export function docHref(repoId: string, path: string, fragment = ""): string {
   return `/prism/docs/${repoId}/${path.split("/").map(encodeURIComponent).join("/")}${fragment ? `#${encodeURIComponent(fragment)}` : ""}`;
 }
-export function imageSrc(repoId: string, docPath: string, imagePath: string): string {
+function imageSrc(repoId: string, docPath: string, imagePath: string): string {
   return `/api/prism/docs/image?${new URLSearchParams({ repositoryId: repoId, doc: docPath, path: imagePath }).toString()}`;
 }
 
@@ -48,7 +48,7 @@ function heading(level: 1 | 2 | 3 | 4 | 5 | 6, slug: (t: string) => string, cls:
   return Heading;
 }
 
-export function docComponents(ctx: DocContext): Components {
+function docComponents(ctx: DocContext): Components {
   const slug = createSlugger();
   return {
     a: ({ href, children }) => {

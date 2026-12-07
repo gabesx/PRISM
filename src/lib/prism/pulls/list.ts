@@ -10,8 +10,8 @@ import { MAX_QUERY_LENGTH, parseQuery, type ParsedQuery, type SortKey } from "./
 // constrained to `repositoryId in <those ids>`, so nothing outside them can be listed, counted, searched, filtered or faceted.
 
 export type ListView = "all" | "authored" | "assigned" | "review-requests";
-export const PER_PAGE_DEFAULT = 25;
-export const PER_PAGE_MAX = 50;
+const PER_PAGE_DEFAULT = 25;
+const PER_PAGE_MAX = 50;
 const STALE_MS = 3 * 3_600_000;
 
 export type ListParams = { view: ListView; q: string; tab?: "open" | "closed"; page?: number; perPage?: number };

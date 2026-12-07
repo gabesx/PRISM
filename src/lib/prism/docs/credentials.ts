@@ -6,7 +6,7 @@ import { decryptSecret, isEncryptionConfigured } from "@/lib/secretBox";
 // and nothing here returns, logs or describes a secret or why a value could not be decrypted: a problem is a fixed code.
 
 /** The origin the app is published at (APP_PUBLIC_URL), or null when unset or unsafe: https (http only for localhost), a bare origin. */
-export function appPublicUrl(env: NodeJS.ProcessEnv = process.env): string | null {
+function appPublicUrl(env: NodeJS.ProcessEnv = process.env): string | null {
   const raw = env.APP_PUBLIC_URL?.trim();
   if (!raw) return null;
   try {

@@ -24,7 +24,7 @@ function Notice({ tone, title, children }: { tone: "info" | "warn"; title: strin
   );
 }
 
-export function FreshnessNotice({ freshness, now }: { freshness: Freshness; now: number }) {
+function FreshnessNotice({ freshness, now }: { freshness: Freshness; now: number }) {
   if (freshness.state === "never") return <Notice tone="warn" title="Pull requests have not been synchronised yet.">Nothing is listed until synchronisation has run for your repositories. An administrator can check its state in Settings, PRISM Integration.</Notice>;
   if (freshness.state === "partial") return <Notice tone="warn" title="The first synchronisation is still running.">The list and its counts are incomplete until every repository has been read.</Notice>;
   if (freshness.state === "stale") {

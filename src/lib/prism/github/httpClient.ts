@@ -12,11 +12,11 @@ export type GithubCreds = { apiUrl: string; org: string; token: string };
 
 export type FetchLike = (url: string, init?: RequestInit) => Promise<Response>;
 
-export const MAX_RETRIES = 4;
-export const RETRY_BASE_DELAY_MS = 500;
-export const RETRY_MAX_DELAY_MS = 8_000;
+const MAX_RETRIES = 4;
+const RETRY_BASE_DELAY_MS = 500;
+const RETRY_MAX_DELAY_MS = 8_000;
 /** If GitHub asks us to wait longer than this, the run pauses (reason rate_limited) instead of sleeping. */
-export const DEFAULT_MAX_WAIT_MS = 60_000;
+const DEFAULT_MAX_WAIT_MS = 60_000;
 const REQUEST_TIMEOUT_MS = 60_000;
 
 export class RateLimitPause extends Error {

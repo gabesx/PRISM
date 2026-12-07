@@ -28,7 +28,7 @@ export async function docsScope(): Promise<DocsScope | null> {
   return installation ? { org, installationId: installation.installationId, cfg: cfg.config, contentsGranted: installation.contentsGranted } : null;
 }
 
-export function mapGithubError(e: unknown, where: "list" | "read"): DocsFailure {
+function mapGithubError(e: unknown, where: "list" | "read"): DocsFailure {
   if (e instanceof PrismGithubError) {
     if (e.kind === "unauthorized") return { status: 401, code: "reconnect", message: "Your GitHub connection has expired or was revoked. Reconnect GitHub." };
     if (e.kind === "rate_limited") return { status: 429, code: "rate_limited", message: "GitHub is rate limiting requests. Try again shortly.", ...(e.retryAfterSeconds ? { retryAfterSeconds: e.retryAfterSeconds } : {}) };
@@ -72,7 +72,7 @@ export async function withDocs<T>(userId: number, where: "list" | "read", fn: (c
 }
 
 /** The repository the person asked for, proven readable by them and inside the allowed organisation, on its default branch. */
-export const repositoryFor = (c: DocsCtx, repoId: string, deps: Deps = {}): Promise<DocsRepository> => getRepository(c.token, repoId, c.scope.org, deps);
+const repositoryFor = (c: DocsCtx, repoId: string, deps: Deps = {}): Promise<DocsRepository> => getRepository(c.token, repoId, c.scope.org, deps);
 
 export async function readTree(c: DocsCtx, repoId: string, deps: Deps = {}): Promise<{ repository: DocsRepository; tree: RepoTree }> {
   const repository = await repositoryFor(c, repoId, deps);

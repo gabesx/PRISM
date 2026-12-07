@@ -8,7 +8,7 @@ import type { FetchLike } from "./userAuth";
 
 const TIMEOUT_MS = 20_000;
 const MAX_REPO_PAGES = 20;
-export const MAX_DOC_BYTES = 1_000_000;
+const MAX_DOC_BYTES = 1_000_000;
 export const MAX_IMAGE_BYTES = 5_000_000;
 
 export type Deps = { fetch?: FetchLike };
