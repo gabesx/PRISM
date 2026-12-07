@@ -10,6 +10,45 @@ import { Link2, Check, Maximize2, Minimize2, Minus, PanelLeft, PanelRight, Plus,
 const STEP = 10;
 const MIN = 60;
 const MAX = 200;
+const PANE_MIN = 200;
+const PANE_MAX = 560;
+const clampW = (w: number) => Math.min(PANE_MAX, Math.max(PANE_MIN, Math.round(w)));
+
+/** A drag handle between panes: drag, arrow keys to nudge, double-click to reset. `side` is the edge of the pane it sits on; the width persists. */
+function PaneResizer({ side, width, onChange, label }: { side: "right" | "left"; width: number; onChange: (w: number) => void; label: string }) {
+  const drag = useRef<{ x: number; w: number } | null>(null);
+  const end = () => { drag.current = null; document.body.classList.remove("col-resizing"); };
+  return (
+    <div role="separator" aria-orientation="vertical" aria-label={label} aria-valuemin={PANE_MIN} aria-valuemax={PANE_MAX} aria-valuenow={width} tabIndex={0}
+      onPointerDown={(e) => { drag.current = { x: e.clientX, w: width }; e.currentTarget.setPointerCapture(e.pointerId); document.body.classList.add("col-resizing"); }}
+      onPointerMove={(e) => { if (drag.current) onChange(clampW(drag.current.w + (e.clientX - drag.current.x) * (side === "right" ? 1 : -1))); }}
+      onPointerUp={end}
+      onPointerCancel={end}
+      onDoubleClick={() => onChange(0)}
+      onKeyDown={(e) => {
+        const d = e.key === "ArrowRight" ? 16 : e.key === "ArrowLeft" ? -16 : 0;
+        if (!d) return;
+        e.preventDefault();
+        onChange(clampW(width + d * (side === "right" ? 1 : -1)));
+      }}
+      className={`group absolute inset-y-0 ${side === "right" ? "-right-1.5" : "-left-1.5"} z-30 hidden w-3 cursor-col-resize touch-none select-none focus:outline-none lg:block`}>
+      <span className="mx-auto block h-full w-px bg-transparent transition group-hover:bg-indigo-400 group-focus-visible:bg-indigo-500 group-active:bg-indigo-500" />
+    </div>
+  );
+}
+
+/** Pane width kept in localStorage; 0 means "the default". Read after mount so server and client render the same first. */
+function useStoredWidth(key: string): [number, (w: number) => void] {
+  const [w, setW] = useState(0);
+  useEffect(() => {
+    const v = Number(localStorage.getItem(key));
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    if (v) setW(clampW(v));
+  }, [key]);
+  const set = (n: number) => { setW(n); try { if (n) localStorage.setItem(key, String(n)); else localStorage.removeItem(key); } catch { /* not persisted */ } };
+  return [w, set];
+}
+
 type Heading = { id: string; text: string; level: number };
 
 export type DocsWorkspaceProps = {
@@ -30,6 +69,8 @@ export default function DocsWorkspace({ files, account, crumbs, hasDoc, children
   const [copied, setCopied] = useState(false);
   const [outline, setOutline] = useState<Heading[]>([]);
   const [active, setActive] = useState<string | null>(null);
+  const [leftW, setLeftW] = useStoredWidth("prism.docs.filesWidth");
+  const [rightW, setRightW] = useStoredWidth("prism.docs.outlineWidth");
   const pane = useRef<HTMLDivElement>(null);
   const body = useRef<HTMLDivElement>(null);
 
@@ -83,7 +124,12 @@ export default function DocsWorkspace({ files, account, crumbs, hasDoc, children
       </header>
 
       <div className="flex min-h-0 flex-1 flex-col lg:flex-row">
-        {left && <aside aria-label="Repository browser" className="flex max-h-72 shrink-0 flex-col border-b border-slate-200 bg-slate-50 lg:max-h-none lg:w-72 lg:border-b-0 lg:border-r xl:w-80">{files}</aside>}
+        {left && (
+          <aside aria-label="Repository browser" style={leftW ? ({ "--pane-w": `${leftW}px` } as React.CSSProperties) : undefined} className={`relative flex max-h-72 shrink-0 flex-col border-b border-slate-200 bg-slate-50 lg:max-h-none lg:border-b-0 lg:border-r ${leftW ? "lg:w-[var(--pane-w)]" : "lg:w-72 xl:w-80"}`}>
+            {files}
+            <PaneResizer side="right" width={leftW || 288} onChange={setLeftW} label="Resize the file browser" />
+          </aside>
+        )}
 
         <section aria-label="Document reader" className="flex min-h-0 min-w-0 flex-1 flex-col">
           <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-slate-200 bg-white px-4 py-2.5">
@@ -122,7 +168,8 @@ export default function DocsWorkspace({ files, account, crumbs, hasDoc, children
         </section>
 
         {right && (
-          <aside aria-label="Document outline" className="hidden shrink-0 flex-col overflow-hidden border-l border-slate-200 bg-slate-50/50 lg:flex lg:w-60 xl:w-64">
+          <aside aria-label="Document outline" style={rightW ? ({ "--pane-w": `${rightW}px` } as React.CSSProperties) : undefined} className={`relative hidden shrink-0 flex-col border-l border-slate-200 bg-slate-50/50 lg:flex ${rightW ? "lg:w-[var(--pane-w)]" : "lg:w-60 xl:w-64"}`}>
+            <PaneResizer side="left" width={rightW || 240} onChange={setRightW} label="Resize the outline" />
             <p className="border-b border-slate-200/80 px-4 py-3 text-[11px] font-semibold uppercase tracking-wider text-slate-500">On this page</p>
             <nav aria-label="On this page" className="flex-1 space-y-1 overflow-y-auto p-3">
               {outline.length === 0 ? <p className="px-2 py-4 text-center text-xs italic text-slate-400">{hasDoc ? "No headings in this document." : "Open a document to see its headings."}</p> : outline.map((h, i) => (
