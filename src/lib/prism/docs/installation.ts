@@ -4,7 +4,7 @@ import { allowedAccountLogin } from "../flags";
 // The installation GitHub Docs reads through: the ACTIVE installation of the trusted organisation (Settings). One lookup,
 // used by the reader and by the admin status, so they cannot disagree about which installation counts.
 
-export function contentsRead(stored: string | null): boolean {
+function contentsRead(stored: string | null): boolean {
   try {
     return (JSON.parse(stored ?? "{}") as Record<string, unknown>).contents === "read";
   } catch {

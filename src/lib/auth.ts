@@ -40,9 +40,3 @@ export const getCurrentUser = cache(async (): Promise<User | null> => {
     return prisma.user.findFirst({ where: { email: { equals: email, mode: "insensitive" } } });
   }
 });
-
-/** The person making the request, or null. `permission` is accepted for call-site clarity: everyone the catalogue admits holds every permission. */
-export async function requirePermission(permission: string): Promise<User | null> {
-  const user = await getCurrentUser();
-  return user && hasPermission(user, permission) ? user : null;
-}

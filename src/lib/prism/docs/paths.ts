@@ -4,7 +4,7 @@ import { posix } from "node:path";
 // images inside a document resolve. Nothing here talks to GitHub or the database. The server applies these rules to every request; the page only
 // uses the tree helpers to draw what the server already allowed.
 
-export const MAX_PATH_LENGTH = 1024;
+const MAX_PATH_LENGTH = 1024;
 const CONTROL = /[\u0000-\u001f\u007f-\u009f\u2028\u2029\\]/;
 
 /** A repository path (no leading slash, no `.`/`..` segments, no control characters or backslashes), or null. */
@@ -23,7 +23,7 @@ export function isMarkdownPath(path: string): boolean {
 }
 
 /** Images a document may embed. SVG is allowed but is always served sandboxed (see the image route). */
-export const IMAGE_TYPES: Readonly<Record<string, string>> = {
+const IMAGE_TYPES: Readonly<Record<string, string>> = {
   png: "image/png",
   jpg: "image/jpeg",
   jpeg: "image/jpeg",

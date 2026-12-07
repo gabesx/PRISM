@@ -27,7 +27,7 @@ const RUN_LEASE_MS = 10 * 60_000;
 export type SyncRepo = { id: number; fullName: string; installationGithubId: bigint; permissionSet: "A" | "B" | null };
 
 /** Repositories that may be synchronised: onboarded, in an active installation. `permissionSet` says what the installation currently holds. */
-export async function syncableRepositories(): Promise<SyncRepo[]> {
+async function syncableRepositories(): Promise<SyncRepo[]> {
   const rows = await prisma.prismRepository.findMany({
     where: { status: "onboarded", installation: { status: "active" } },
     select: { id: true, fullName: true, installation: { select: { githubId: true, permissions: true } } },
@@ -106,7 +106,7 @@ async function recordRun(repositoryId: number, kind: "backfill" | "incremental" 
 // ---------- backfill ----------
 
 /** One budgeted step of the backfill. Resumes from the stored cursor; the step ends when the budget is spent, GitHub asks us to wait, or all is read. */
-export async function backfillStep(repo: SyncRepo, deps: SyncDeps): Promise<PassResult> {
+async function backfillStep(repo: SyncRepo, deps: SyncDeps): Promise<PassResult> {
   const now = clock(deps);
   const state = await ensureState(repo.id);
   if (state.backfillComplete) return { status: "ok", prCount: 0, requests: 0, error: null };
@@ -160,7 +160,7 @@ export async function backfillStep(repo: SyncRepo, deps: SyncDeps): Promise<Pass
  * since the last pass (minus an overlap for late changes). A sweep additionally asks for a conversation refresh of every open pull request and for
  * a re-read of any locally-open pull request GitHub no longer lists (closed or removed while webhooks were missed).
  */
-export async function listPass(repo: SyncRepo, deps: SyncDeps, mode: "incremental" | "sweep"): Promise<PassResult> {
+async function listPass(repo: SyncRepo, deps: SyncDeps, mode: "incremental" | "sweep"): Promise<PassResult> {
   const now = clock(deps);
   const state = await ensureState(repo.id);
   const since = state.lastIncrementalAt ? new Date(state.lastIncrementalAt.getTime() - INCREMENTAL_OVERLAP_MS) : new Date(now.getTime() - BACKFILL_CLOSED_DAYS * DAY);
@@ -209,7 +209,7 @@ export async function listPass(repo: SyncRepo, deps: SyncDeps, mode: "incrementa
 export type RefreshResult = "updated" | "removed";
 
 /** Re-read one pull request and its conversation from GitHub and store it. GitHub is the truth: a pull request it no longer has is removed here. */
-export async function refreshPullRequest(repo: SyncRepo, number: number, reader: PrismReader, now: Date): Promise<RefreshResult> {
+async function refreshPullRequest(repo: SyncRepo, number: number, reader: PrismReader, now: Date): Promise<RefreshResult> {
   const node = await fetchPullRequest(reader, repo.fullName, number);
   if (!node) {
     await removePullRequest(repo.id, number);

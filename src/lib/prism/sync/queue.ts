@@ -13,7 +13,7 @@ import { QUEUE_DEBOUNCE_MS, QUEUE_LEASE_MS, QUEUE_MAX_ATTEMPTS } from "../consta
 // enqueued_at is still what the worker claimed; otherwise the row stays, due immediately, for one more refresh.
 
 export type QueueReason = "webhook" | "checks" | "sweep" | "backfill";
-export const PRIORITY: Record<QueueReason, number> = { webhook: 1, checks: 2, sweep: 5, backfill: 8 };
+const PRIORITY: Record<QueueReason, number> = { webhook: 1, checks: 2, sweep: 5, backfill: 8 };
 
 export async function enqueue(repositoryId: number, prNumbers: number[], reason: QueueReason, opts: { delayMs?: number; now?: Date } = {}): Promise<number> {
   const numbers = [...new Set(prNumbers.filter((n) => Number.isSafeInteger(n) && n > 0))];

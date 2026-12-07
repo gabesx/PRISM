@@ -64,7 +64,7 @@ export async function upsertInstallation(info: InstallationInfo): Promise<{ id: 
 }
 
 /** Make the repositories of one installation match what GitHub lists for it. New ones are `discovered` (no access); vanished ones become `removed`. */
-export async function reconcileRepositories(inst: InstallationRow, deps: ReconcileDeps): Promise<{ seen: number; removed: number }> {
+async function reconcileRepositories(inst: InstallationRow, deps: ReconcileDeps): Promise<{ seen: number; removed: number }> {
   const now = nowOf(deps);
   const token = await installationToken(inst.githubId, deps);
   const { repositories, complete } = await listInstallationRepositories(token, { fetch: deps.fetch });

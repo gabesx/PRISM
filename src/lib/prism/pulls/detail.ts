@@ -177,7 +177,7 @@ export type FilesData = { list: FileList; threads: Thread[]; headSha: string | n
 export type FilesResult = { ok: true; data: FilesData } | { ok: false; reason: OnDemandFailure };
 
 export const MAX_PATCH_CHARS = 400_000; // per file
-export const MAX_TOTAL_PATCH_CHARS = 6_000_000; // per pull request
+const MAX_TOTAL_PATCH_CHARS = 6_000_000; // per pull request
 
 const fileCache = new TtlCache<FileList>({ ttlMs: 5 * 60_000, max: 20 });
 /** Test hook. */

@@ -10,33 +10,9 @@ import { useRef, type KeyboardEvent, type ReactNode } from "react";
 /** Form-control classes (8px radius, indigo focus) shared by every Settings input, select and textarea. */
 export const SETTINGS_INPUT_CLASS =
   "w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 placeholder:text-slate-400 focus:border-indigo-500 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500/40 disabled:bg-slate-50 disabled:text-slate-500";
-export const SETTINGS_CHECKBOX_CLASS =
+const SETTINGS_CHECKBOX_CLASS =
   "h-4 w-4 shrink-0 rounded border-slate-300 text-indigo-600 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indigo-600";
-export const SETTINGS_HINT_CLASS = "text-xs leading-relaxed text-slate-500";
-
-/** A small badge (e.g. "Beta", "Connected"). `tone` marks status; the text always says what it is. */
-export function SettingsStatusBadge({ children, tone = "neutral" }: { children: ReactNode; tone?: "neutral" | "success" | "warning" | "danger" }) {
-  const tones = {
-    neutral: "border-slate-200 bg-slate-50 text-slate-600",
-    success: "border-emerald-200 bg-emerald-50 text-emerald-700",
-    warning: "border-amber-200 bg-amber-50 text-amber-800",
-    danger: "border-red-200 bg-red-50 text-red-700",
-  } as const;
-  return <span className={`inline-flex items-center rounded-full border px-2.5 py-0.5 text-xs font-medium ${tones[tone]}`}>{children}</span>;
-}
-
-/** Page title block: title, optional badge, description (which may carry metadata), and a thin divider. */
-export function SettingsPageHeader({ title, badge, children }: { title: string; badge?: string; children?: ReactNode }) {
-  return (
-    <header className="mb-6 border-b border-slate-200 pb-5">
-      <div className="flex flex-wrap items-center gap-3">
-        <h1 className="text-2xl font-bold tracking-tight text-slate-900">{title}</h1>
-        {badge && <SettingsStatusBadge>{badge}</SettingsStatusBadge>}
-      </div>
-      {children && <p className="mt-2 text-sm text-slate-600">{children}</p>}
-    </header>
-  );
-}
+const SETTINGS_HINT_CLASS = "text-xs leading-relaxed text-slate-500";
 
 /** White card with an icon + uppercase heading, optional right-hand badge, and a divider above the content. */
 export function SettingsSectionCard({

@@ -21,7 +21,7 @@ export function mapActor(a: { login?: string | null; __typename?: string; databa
   return { login, key: login ? login.toLowerCase() : null, githubId: big(a?.databaseId), type: a?.__typename && ACTOR_TYPES.has(a.__typename) ? a.__typename : null };
 }
 
-export function mapRestUser(u: RestUser | undefined): Person {
+function mapRestUser(u: RestUser | undefined): Person {
   const login = clamp(u?.login, 100);
   return { login, key: login ? login.toLowerCase() : null, githubId: big(u?.id), type: u?.type && ACTOR_TYPES.has(u.type) ? u.type : null };
 }

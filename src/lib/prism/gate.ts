@@ -14,7 +14,7 @@ import { grantLevelFor } from "./scope";
 //   5. for commenting: the `commenter` level (the capability prism_comment is step 2)
 // The repository comes from an internal id, never from an owner/name sent by the client, and `prism_manage` never satisfies step 4.
 
-export const NO_STORE = { "Cache-Control": "private, no-store" };
+const NO_STORE = { "Cache-Control": "private, no-store" };
 export const json = (body: Record<string, unknown>, status = 200) => NextResponse.json({ success: status < 400, ...body }, { status, headers: NO_STORE });
 
 export type PrismGate = { ok: true; user: User; level: GrantLevel | null } | { ok: false; response: NextResponse };

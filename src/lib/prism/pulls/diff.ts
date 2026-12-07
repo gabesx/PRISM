@@ -12,7 +12,7 @@ export type DiffLine = { kind: DiffLineKind; oldNo: number | null; newNo: number
 export type ParsedPatch = { lines: DiffLine[]; truncated: boolean; malformed: boolean };
 
 export const MAX_DIFF_LINES = 5000; // per file, beyond this the rest is not shown
-export const MAX_LINE_CHARS = 2000; // per line, beyond this the line is cut
+const MAX_LINE_CHARS = 2000; // per line, beyond this the line is cut
 const HUNK = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@(.*)$/;
 
 export function parsePatch(patch: string | null | undefined): ParsedPatch {

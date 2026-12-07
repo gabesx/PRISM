@@ -7,7 +7,7 @@ export type DiffView = "unified" | "split";
 export type StatusFilter = "all" | FileStatus;
 export type FilesParams = { view: DiffView; q: string; status: StatusFilter; show: string[] };
 
-export const MAX_FILE_QUERY = 200;
+const MAX_FILE_QUERY = 200;
 const STATUSES = new Set<string>(["all", "added", "removed", "modified", "renamed", "copied", "changed"]);
 const ANCHOR = /^diff-[0-9a-f]{1,14}$/;
 
