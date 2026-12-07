@@ -128,7 +128,9 @@ async function readCapped(res: Response, max: number): Promise<Buffer> {
 export async function getRawFile(token: string, repoId: string, path: string, branch: string, maxBytes: number, deps: Deps = {}): Promise<Buffer> {
   const encoded = path.split("/").map(encodeURIComponent).join("/");
   const res = await get(`/repositories/${repoId}/contents/${encoded}?ref=${encodeURIComponent(branch)}`, token, deps, "application/vnd.github.raw+json");
-  if ((res.headers.get("content-type") ?? "").includes("json")) throw new PrismGithubError("not_found", 404); // directory listing, symlink or submodule description
+  // GitHub echoes the requested media type ("application/vnd.github.raw+json") for a file, so "json" alone does not mean a listing: a folder answers plain application/json.
+  const type = res.headers.get("content-type") ?? "";
+  if (type.includes("json") && !type.includes("vnd.github.raw")) throw new PrismGithubError("not_found", 404); // directory listing, symlink or submodule description
   return readCapped(res, maxBytes);
 }
 

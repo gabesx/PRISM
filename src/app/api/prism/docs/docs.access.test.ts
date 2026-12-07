@@ -81,7 +81,7 @@ vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
     const v = repo.files[path];
     if (v === undefined) return j({ message: "Not Found" }, 404);
     const text = typeof v === "string" ? v : v.raw;
-    if (String((init.headers as Record<string, string>).Accept).includes("raw")) return new Response(text, { status: 200, headers: { "content-type": "application/vnd.github.raw" } });
+    if (String((init.headers as Record<string, string>).Accept).includes("raw")) return new Response(text, { status: 200, headers: { "content-type": "application/vnd.github.raw+json; charset=utf-8" } });
     return j({ type: typeof v === "object" && v.symlink ? "symlink" : "file", encoding: "base64", size: text.length, content: Buffer.from(text).toString("base64") });
   }
   return j({}, 404);
