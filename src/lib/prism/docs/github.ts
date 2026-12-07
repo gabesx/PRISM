@@ -66,6 +66,27 @@ export async function getRepository(token: string, repoId: string, org: string, 
   return r;
 }
 
+const MAX_BRANCH_PAGES = 5;
+/** A branch name worth sending to GitHub: bounded, no control characters or backslashes, no `..`. GitHub decides whether it exists and whether this person may read it. */
+export const isSafeRef = (v: unknown): v is string => typeof v === "string" && v !== "" && v.length <= 250 && !/[\u0000-\u001f\u007f\\]/.test(v) && !v.includes("..");
+
+/** The branch names of one repository (this person's token), at most MAX_BRANCH_PAGES x 100; `complete` is false when there are more. */
+export async function listBranches(token: string, repoId: string, deps: Deps = {}): Promise<{ branches: string[]; complete: boolean }> {
+  if (!GITHUB_ID.test(repoId)) throw new PrismGithubError("not_found", 404);
+  const out: string[] = [];
+  for (let page = 1; page <= MAX_BRANCH_PAGES; page++) {
+    const res = await get(`/repositories/${repoId}/branches?per_page=100&page=${page}`, token, deps);
+    const body = (await res.json().catch(() => null)) as unknown;
+    if (!Array.isArray(body)) throw new PrismGithubError("rejected", 200);
+    for (const b of body) {
+      const name = (b as { name?: unknown } | null)?.name;
+      if (isSafeRef(name)) out.push(name);
+    }
+    if (body.length < 100) return { branches: out, complete: true };
+  }
+  return { branches: out, complete: false };
+}
+
 export type RepoTree = { entries: TreeEntry[]; empty: boolean; truncated: boolean };
 
 /** The whole tree of the default branch. An empty repository is `empty`, not an error; a tree GitHub cut short is `truncated` (never presented as complete). */

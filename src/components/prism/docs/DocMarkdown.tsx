@@ -23,14 +23,14 @@ const schema = {
 type HastNode = { type?: string; value?: string; children?: HastNode[] };
 const textOf = (n: HastNode | undefined): string => (!n ? "" : n.type === "text" ? (n.value ?? "") : (n.children ?? []).map(textOf).join(""));
 
-export function docHref(repoId: string, path: string, fragment = ""): string {
-  return `/prism/docs/${repoId}/${path.split("/").map(encodeURIComponent).join("/")}${fragment ? `#${encodeURIComponent(fragment)}` : ""}`;
+export function docHref(repoId: string, path: string, fragment = "", ref: string | null = null): string {
+  return `/prism/docs/${repoId}/${path.split("/").map(encodeURIComponent).join("/")}${ref ? `?${new URLSearchParams({ ref }).toString()}` : ""}${fragment ? `#${encodeURIComponent(fragment)}` : ""}`;
 }
-function imageSrc(repoId: string, docPath: string, imagePath: string): string {
-  return `/api/prism/docs/image?${new URLSearchParams({ repositoryId: repoId, doc: docPath, path: imagePath }).toString()}`;
+function imageSrc(repoId: string, docPath: string, imagePath: string, ref: string | null): string {
+  return `/api/prism/docs/image?${new URLSearchParams({ repositoryId: repoId, doc: docPath, path: imagePath, ...(ref ? { ref } : {}) }).toString()}`;
 }
 
-export type DocContext = { repoId: string; docPath: string; openable: ReadonlySet<string> };
+export type DocContext = { repoId: string; docPath: string; openable: ReadonlySet<string>; /** The branch being read; null is the default branch. */ ref?: string | null };
 
 function heading(level: 1 | 2 | 3 | 4 | 5 | 6, slug: (t: string) => string, cls: string): Components["h1"] {
   const Tag = `h${level}` as "h1";
@@ -56,7 +56,7 @@ function docComponents(ctx: DocContext): Components {
       if (t.kind === "anchor") return <a href={`#${encodeURIComponent(t.fragment)}`} className="text-indigo-700 underline hover:text-indigo-900">{children}</a>;
       if (t.kind === "repo") {
         return isMarkdownPath(t.path) && ctx.openable.has(t.path) ? (
-          <a href={docHref(ctx.repoId, t.path, t.fragment)} className="text-indigo-700 underline hover:text-indigo-900">{children}</a>
+          <a href={docHref(ctx.repoId, t.path, t.fragment, ctx.ref ?? null)} className="text-indigo-700 underline hover:text-indigo-900">{children}</a>
         ) : (
           <span>{children}</span>
         );
@@ -72,7 +72,7 @@ function docComponents(ctx: DocContext): Components {
       const t = resolveTarget(ctx.docPath, typeof src === "string" ? src : null);
       if (t.kind === "repo" && imageContentType(t.path)) {
         // eslint-disable-next-line @next/next/no-img-element -- a same-origin, authenticated, private response: the image optimizer must not cache or proxy it
-        return <img src={imageSrc(ctx.repoId, ctx.docPath, t.path)} alt={alt ?? ""} loading="lazy" className="my-3 h-auto max-w-full rounded border border-slate-200" />;
+        return <img src={imageSrc(ctx.repoId, ctx.docPath, t.path, ctx.ref ?? null)} alt={alt ?? ""} loading="lazy" className="my-3 h-auto max-w-full rounded border border-slate-200" />;
       }
       const safe = t.kind === "external" ? safeLink(t.href) : null;
       return (

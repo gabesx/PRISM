@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { json, prismGate } from "@/lib/prism/gate";
-import { failureResponse, repoParam } from "@/lib/prism/docs/http";
+import { failureResponse, refParam, repoParam } from "@/lib/prism/docs/http";
 import { checkDocPath, readEmbeddedImage, withDocs } from "@/lib/prism/docs/service";
 import { safeRepoPath } from "@/lib/prism/docs/paths";
 
@@ -15,7 +15,7 @@ export async function GET(req: NextRequest) {
   const doc = checkDocPath(q.get("doc"));
   const image = safeRepoPath(q.get("path"));
   if (!repo || !doc.ok || !image) return json({ message: "Not found." }, 404);
-  const r = await withDocs(gate.user.id, "read", (c) => readEmbeddedImage(c, repo, doc.path, image));
+  const r = await withDocs(gate.user.id, "read", (c) => readEmbeddedImage(c, repo, doc.path, image, refParam(q.get("ref"))));
   if (!r.ok) return failureResponse(r.failure);
   if (!r.value) return json({ message: "Not found." }, 404);
   return new NextResponse(new Uint8Array(r.value.bytes), {

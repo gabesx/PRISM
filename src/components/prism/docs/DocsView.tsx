@@ -12,6 +12,8 @@ import { docsLinkingEnabled } from "@/lib/prism/flags";
 import DocsWorkspace from "./DocsWorkspace";
 import FileTree from "./FileTree";
 import RepoPicker from "./RepoPicker";
+import BranchPicker from "./BranchPicker";
+import { isSafeRef } from "@/lib/prism/docs/github";
 
 type SP = Record<string, string | string[] | undefined>;
 const one = (v: string | string[] | undefined) => (Array.isArray(v) ? v[0] : v);
@@ -73,6 +75,8 @@ export default async function DocsView({ repoId, docSegments, searchParams }: Do
   const sp = await searchParams;
 
   if (repoId !== undefined && !isGithubId(repoId)) notFound();
+  const refRaw = one(sp.ref);
+  const ref = refRaw && isSafeRef(refRaw) ? refRaw : null; // a branch other than the default one; GitHub decides whether it exists and may be read
   const doc = docSegments?.length ? checkDocPath(docSegments.join("/")) : null;
 
   const flash = one(sp.connect_error);
@@ -128,11 +132,12 @@ export default async function DocsView({ repoId, docSegments, searchParams }: Do
   }
 
   const [treeRes, docRes] = await Promise.all([
-    withDocs(user.id, "read", (c) => readTree(c, repoId)),
-    doc?.ok ? withDocs(user.id, "read", (c) => readDocument(c, repoId, doc.path)) : Promise.resolve(null),
+    withDocs(user.id, "read", (c) => readTree(c, repoId, ref)),
+    doc?.ok ? withDocs(user.id, "read", (c) => readDocument(c, repoId, doc.path, ref)) : Promise.resolve(null),
   ]);
   if (!treeRes.ok) return <Pad>{header}<FailurePanel f={treeRes.failure} contentsHint={!scope.contentsGranted} /></Pad>;
-  const { repository, tree } = treeRes.value;
+  const { repository, branch, tree } = treeRes.value;
+  const refQuery = ref && ref !== repository.defaultBranch ? ref : null;
   const entries: TreeEntry[] = tree.entries;
 
   const tab: DocsTab = one(sp.tab) === "files" ? "files" : "docs";
@@ -147,6 +152,7 @@ export default async function DocsView({ repoId, docSegments, searchParams }: Do
     const q = new URLSearchParams();
     if (t === "files") q.set("tab", "files");
     if (d) q.set("dir", d);
+    if (refQuery) q.set("ref", refQuery);
     const base = path ? docHref(repository.id, path) : `/prism/docs/${repository.id}`;
     return q.size ? `${base}?${q.toString()}` : base;
   };
@@ -165,7 +171,8 @@ export default async function DocsView({ repoId, docSegments, searchParams }: Do
   const files = (
     <>
       <div className="space-y-2.5 border-b border-slate-200 bg-white p-3">
-        <RepoPicker repositories={pickerRepos} selected={repository.id} branch={repository.defaultBranch} />
+        <RepoPicker repositories={pickerRepos} selected={repository.id} />
+        <BranchPicker repoId={repository.id} current={branch} defaultBranch={repository.defaultBranch} />
         <div role="tablist" aria-label="View" className="grid grid-cols-2 rounded-xl border border-slate-200/70 bg-slate-100 p-1">
           {(["docs", "files"] as const).map((t) => (
             <Link key={t} role="tab" aria-selected={tab === t} href={link({ tab: t, dir: nearestVisibleDir(entries, t, dir) })} className={`rounded-lg px-2 py-1.5 text-center text-xs font-medium focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 ${tab === t ? "bg-white text-slate-900 shadow-sm" : "text-slate-600 hover:text-slate-900"}`}>
@@ -187,18 +194,18 @@ export default async function DocsView({ repoId, docSegments, searchParams }: Do
       <div className="space-y-2 px-4 empty:hidden">{notice}{incomplete}</div>
       <DocsWorkspace
         account={accountPill}
-        crumbs={{ repo: repository.fullName.split("/")[1], segments: doc?.ok ? doc.path.split("/") : [], branch: repository.defaultBranch }}
+        crumbs={{ repo: repository.fullName.split("/")[1], segments: doc?.ok ? doc.path.split("/") : [], branch }}
         hasDoc={Boolean(doc?.ok && docOk && docRes?.ok)}
         files={files}
       >
         {!doc ? (
-          <Panel title={repository.fullName}><p>{tree.empty ? "This repository has no commits yet." : "Pick a Markdown document from the list to read it."}</p><p className="text-xs text-slate-500">Branch: {repository.defaultBranch}</p></Panel>
+          <Panel title={repository.fullName}><p>{tree.empty ? "This repository has no commits yet." : "Pick a Markdown document from the list to read it."}</p><p className="text-xs text-slate-500">Branch: {branch}</p></Panel>
         ) : !docOk ? (
-          <Panel title="Not found"><p>That document is not in this repository&apos;s default branch.</p></Panel>
+          <Panel title="Not found"><p>That document is not on the branch {branch}.</p></Panel>
         ) : docRes && !docRes.ok ? (
           <FailurePanel f={docRes.failure} />
         ) : docRes?.ok && doc.ok ? (
-          <DocMarkdown key={`${repository.id}:${doc.path}`} markdown={docRes.value.markdown} ctx={{ repoId: repository.id, docPath: doc.path, openable }} />
+          <DocMarkdown key={`${repository.id}:${branch}:${doc.path}`} markdown={docRes.value.markdown} ctx={{ repoId: repository.id, docPath: doc.path, openable, ref: refQuery }} />
         ) : null}
       </DocsWorkspace>
     </div>
