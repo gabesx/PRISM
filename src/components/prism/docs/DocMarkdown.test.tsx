@@ -205,4 +205,15 @@ describe("OpenApiView and DocMeta", () => {
     expect(out).toContain(">abcdef1<");
     expect(renderToStaticMarkup(<DocMeta repo="a/b" commit={{ sha: "abcdef1", message: "", date: null, authorName: "Ayu", authorLogin: null }} />)).toContain("Ayu");
   });
+
+  it("gives a picture width and height when its size is known, and none (no default ratio) when it is not", () => {
+    const withSize = renderToStaticMarkup(<DocMarkdown markdown="![a](pic.png) ![b](other.png)" ctx={{ ...ctx, imageSizes: { "docs/guide/pic.png": { width: 640, height: 480 } } }} />);
+    const imgs = withSize.match(/<img[^>]*>/g) ?? [];
+    expect(imgs).toHaveLength(2);
+    expect(imgs[0]).toContain('width="640"');
+    expect(imgs[0]).toContain('height="480"');
+    expect(imgs[1]).not.toMatch(/ (width|height)=/);
+    expect(imgs[1]).not.toContain("aspect-ratio");
+    expect(html("![a](pic.png)")).not.toMatch(/<img[^>]* (width|height)=/);
+  });
 });

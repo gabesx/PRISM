@@ -1,3 +1,4 @@
+import type { Metadata } from "next";
 import { headers } from "next/headers";
 import { getCurrentUser } from "@/lib/auth";
 import GithubDocsSettingsForm from "@/components/prism/GithubDocsSettingsForm";
@@ -9,6 +10,7 @@ import { healthSnapshot } from "@/lib/prism/installations";
 import { getAllSettings } from "@/lib/settings";
 
 export const dynamic = "force-dynamic";
+export const metadata: Metadata = { title: "Settings" };
 
 /** The one settings page: the GitHub App and the PRISM integration (everyone the catalogue identifies may change it). Linking your own GitHub account lives in the sidebar profile menu. */
 export default async function SettingsPage() {

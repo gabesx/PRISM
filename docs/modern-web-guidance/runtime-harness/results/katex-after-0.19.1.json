@@ -1,0 +1,79 @@
+[
+ {
+  "case": "fraction",
+  "katexW": 104,
+  "katexH": 22,
+  "overflowsParagraph": false,
+  "baseFontPx": 19.36,
+  "scriptFontPx": 13.552,
+  "hasKatexBase": true,
+  "hasLegacyBase": false,
+  "fontsLoaded": true
+ },
+ {
+  "case": "sub+sup",
+  "katexW": 150,
+  "katexH": 22,
+  "overflowsParagraph": false,
+  "baseFontPx": 19.36,
+  "scriptFontPx": 13.552,
+  "hasKatexBase": true,
+  "hasLegacyBase": false,
+  "fontsLoaded": true
+ },
+ {
+  "case": "sum",
+  "katexW": 133,
+  "katexH": 22,
+  "overflowsParagraph": false,
+  "baseFontPx": 13.552,
+  "scriptFontPx": 13.552,
+  "hasKatexBase": true,
+  "hasLegacyBase": false,
+  "fontsLoaded": true
+ },
+ {
+  "case": "matrix",
+  "katexW": 131,
+  "katexH": 22,
+  "overflowsParagraph": false,
+  "baseFontPx": 19.36,
+  "scriptFontPx": null,
+  "hasKatexBase": true,
+  "hasLegacyBase": false,
+  "fontsLoaded": true
+ },
+ {
+  "case": "inline",
+  "katexW": 74,
+  "katexH": 22,
+  "overflowsParagraph": false,
+  "baseFontPx": 19.36,
+  "scriptFontPx": 13.552,
+  "hasKatexBase": true,
+  "hasLegacyBase": false,
+  "fontsLoaded": true
+ },
+ {
+  "case": "long",
+  "katexW": 375,
+  "katexH": 46,
+  "overflowsParagraph": false,
+  "baseFontPx": 19.36,
+  "scriptFontPx": 13.552,
+  "hasKatexBase": true,
+  "hasLegacyBase": false,
+  "fontsLoaded": true
+ },
+ {
+  "case": "display",
+  "katexW": 380,
+  "katexH": 48,
+  "overflowsParagraph": false,
+  "baseFontPx": 13.552,
+  "scriptFontPx": 13.552,
+  "hasKatexBase": true,
+  "hasLegacyBase": false,
+  "fontsLoaded": true
+ }
+]

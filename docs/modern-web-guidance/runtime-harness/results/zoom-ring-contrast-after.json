@@ -1,0 +1,51 @@
+{
+ "zoom": {
+  "triggerNames": [
+   "Enlarge: image",
+   "Enlarge: Architecture diagram"
+  ],
+  "opened": true,
+  "nativeDialog": true,
+  "activeAfterOpen": "Close",
+  "tabSequence": [
+   "Zoom out",
+   "Zoom in",
+   "Reset zoom",
+   "Close",
+   "BODY(OUTSIDE)",
+   "Zoom out",
+   "Zoom in",
+   "Reset zoom",
+   "Close",
+   "Zoom out",
+   "Zoom in",
+   "Reset zoom",
+   "Close",
+   "BODY(OUTSIDE)"
+  ],
+  "focusEscapedDialog": true,
+  "closedAfterEsc": true,
+  "activeAfterClose": "Enlarge: Architecture diagram",
+  "focusReturnedToTrigger": true
+ },
+ "ring": {
+  "none": {
+   "id": "a",
+   "focusVisible": true,
+   "outlineStyle": "none",
+   "outlineWidth": "1px",
+   "boxShadow": "(shadow)"
+  },
+  "active": {
+   "id": "a",
+   "focusVisible": true,
+   "outlineStyle": "solid",
+   "outlineWidth": "2px",
+   "boxShadow": "none"
+  }
+ },
+ "contrast": {
+  "light": [],
+  "dark": []
+ }
+}

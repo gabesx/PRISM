@@ -58,12 +58,12 @@ export default function PrToolbar({ basePath, q, tab, facets }: { basePath: stri
           <Search size={16} aria-hidden="true" className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
           <input id="prism-search" type="search" value={text} onChange={(e) => setText(e.target.value)} placeholder="is:pr state:open author:@me label:bug …" maxLength={500} className={`${field} w-full pl-9 pr-9`} autoComplete="off" spellCheck={false} />
           {text && (
-            <button type="button" aria-label="Clear search" onClick={() => { setText(""); go(""); }} className="absolute right-2 top-1/2 -translate-y-1/2 rounded p-1 text-slate-400 hover:text-slate-700 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500">
+            <button type="button" aria-label="Clear search" onClick={() => { setText(""); go(""); }} className="absolute right-2 top-1/2 -translate-y-1/2 rounded p-1 text-slate-500 hover:text-slate-700 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500">
               <X size={14} aria-hidden="true" />
             </button>
           )}
         </div>
-        <button type="submit" className="rounded-lg bg-indigo-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-indigo-700 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 focus-visible:ring-offset-2">
+        <button type="submit" className="rounded-lg bg-[#4f46e5] px-3 py-1.5 text-sm font-medium text-white hover:bg-[#4338ca] focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 focus-visible:ring-offset-2">
           Search
         </button>
       </form>

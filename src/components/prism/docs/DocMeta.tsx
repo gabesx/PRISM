@@ -13,7 +13,7 @@ export default function DocMeta({ commit, repo }: { commit: LastCommit; repo: st
       <span>Last changed{when ? <> <time dateTime={commit.date ?? undefined} title={commit.date ?? undefined}>{when}</time></> : null} by</span>
       {who}
       {commit.message && <span className="min-w-0 truncate">&middot; {commit.message}</span>}
-      <a href={`${GITHUB_WEB_URL}/${repo}/commit/${commit.sha}`} target="_blank" rel="noopener noreferrer" className="font-mono text-[11px] text-indigo-700 hover:underline">{commit.sha.slice(0, 7)}</a>
+      <a href={`${GITHUB_WEB_URL}/${repo}/commit/${commit.sha}`} target="_blank" rel="noopener noreferrer" className="font-mono text-[0.6875rem] text-indigo-700 hover:underline">{commit.sha.slice(0, 7)}</a>
     </p>
   );
 }

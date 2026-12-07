@@ -20,7 +20,7 @@ export default function CopyButton({ text, label = "Copy code" }: { text: string
           /* clipboard blocked: nothing to do */
         }
       }}
-      className="absolute right-2 top-2 inline-flex items-center gap-1 rounded-md border border-slate-200 bg-white/90 px-1.5 py-1 text-[11px] font-medium text-slate-600 opacity-0 shadow-sm transition hover:text-slate-900 focus:opacity-100 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 group-hover/code:opacity-100"
+      className="absolute right-2 top-2 inline-flex items-center gap-1 rounded-md border border-slate-200 bg-white/90 px-1.5 py-1 text-[0.6875rem] font-medium text-slate-600 opacity-0 shadow-sm transition hover:text-slate-900 focus:opacity-100 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 group-hover/code:opacity-100"
     >
       {done ? <Check size={12} aria-hidden="true" className="text-emerald-600" /> : <Copy size={12} aria-hidden="true" />}
       <span>{done ? "Copied" : "Copy"}</span>

@@ -4,6 +4,9 @@ import { docsInstallation } from "./installation";
 import { markNeedsReconnect, markOk, userToken } from "./connection";
 import { getLastCommit, getRawFile, getRepository, isSafeRef, listBranches, type LastCommit, searchMarkdown, type CodeHit, getTextFile, getTree, MAX_IMAGE_BYTES, type DocsRepository, type Deps, type RepoTree } from "./github";
 import { embeddedImagePaths } from "./references";
+import { getRawFilePrefix } from "./github";
+import { imageSizeFromBytes, type ImageSize } from "./imageSize";
+import { TtlCache } from "../cache";
 import { checkDocument, MAX_DOCS, pathSet, type LinkIssue } from "./linkcheck";
 import { fileKind, imageContentType, safeRepoPath, type FileKind } from "./paths";
 
@@ -168,4 +171,55 @@ export async function readEmbeddedImage(c: DocsCtx, repoId: string, docPath: str
   const { repository, branch, markdown } = await readDocument(c, repoId, docPath, ref, deps);
   if (!embeddedImagePaths(markdown, docPath).has(imagePath)) return null;
   return { bytes: await getRawFile(c.token, repository.id, imagePath, branch, MAX_IMAGE_BYTES, deps), contentType };
+}
+
+// ---- Image sizes (PERF-01) ---------------------------------------------------------------------------------------------------------------------
+// A document's pictures have no size until they arrive, so the text below them jumps. Reading the first bytes of each picture lets the page reserve
+// the space. This runs only AFTER the person has been authorised for the repository and has read the document with their own token (the caller passes
+// paths from the document and the repository's tree), and it asks only for what that token may read. Everything is bounded; anything that goes
+// wrong simply leaves that picture without a size (no default, no guess).
+const SIZE_MAX_IMAGES = 24; // pictures probed per document view
+const SIZE_PROBE_BYTES = 262_144; // the header of any supported format is far smaller; JPEGs with big EXIF thumbnails need the most
+const SIZE_PROBE_TIMEOUT_MS = 3_000; // per picture
+const SIZE_TOTAL_BUDGET_MS = 3_500; // the page never waits longer than this for sizes
+const SIZE_CONCURRENCY = 6;
+// The size of a given file on a given branch, shared by everyone allowed to read it (the key names the repository, branch and path, never the person; the
+// caller has already authorised the read). A wrong entry costs a shift, never a wrong picture: the browser uses the real size once the image loads.
+const sizeCache = new TtlCache<ImageSize | null>({ ttlMs: 10 * 60_000, max: 2_000 });
+export const resetImageSizeCache = () => sizeCache.clear();
+
+/** Pixel sizes of the given repository images (paths already known to exist in the repository). Pictures whose size cannot be read are left out. */
+export async function readImageSizes(c: DocsCtx, repoId: string, branch: string, paths: Iterable<string>, deps: Deps = {}): Promise<Record<string, ImageSize>> {
+  const out: Record<string, ImageSize> = {};
+  const todo: string[] = [];
+  for (const p of paths) {
+    if (todo.length >= SIZE_MAX_IMAGES) break;
+    const key = `${repoId}:${branch}:${p}`;
+    const cached = sizeCache.get(key);
+    if (cached !== undefined) {
+      if (cached) out[p] = cached;
+      continue;
+    }
+    if (imageContentType(p)) todo.push(p);
+  }
+  if (todo.length === 0) return out;
+  const started = Date.now();
+  let stop = false; // GitHub said no (token rejected, rate limit): no more requests for this view
+  let next = 0;
+  const worker = async () => {
+    for (let i = next++; i < todo.length && !stop && Date.now() - started < SIZE_TOTAL_BUDGET_MS; i = next++) {
+      const p = todo[i];
+      try {
+        const bytes = await getRawFilePrefix(c.token, repoId, p, branch, SIZE_PROBE_BYTES, SIZE_PROBE_TIMEOUT_MS, deps);
+        const size = imageSizeFromBytes(bytes, imageContentType(p) ?? "");
+        sizeCache.set(`${repoId}:${branch}:${p}`, size);
+        if (size) out[p] = size;
+      } catch (e) {
+        if (e instanceof PrismGithubError && (e.kind === "unauthorized" || e.kind === "rate_limited")) stop = true;
+        // any other failure: this picture stays without a size, and is tried again next time (nothing is cached)
+      }
+    }
+  };
+  await Promise.race([Promise.all(Array.from({ length: Math.min(SIZE_CONCURRENCY, todo.length) }, worker)), new Promise<void>((r) => setTimeout(r, SIZE_TOTAL_BUDGET_MS + 500))]);
+  return out;
 }

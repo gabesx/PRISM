@@ -57,3 +57,7 @@ graphify-out/*
 # local AI tooling: not part of the project
 .claude/
 .cursor/
+
+# browser tests
+/test-results/
+/playwright-report/

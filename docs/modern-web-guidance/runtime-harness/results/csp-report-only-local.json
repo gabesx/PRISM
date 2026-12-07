@@ -1,0 +1,55 @@
+{
+ "label": "report-only",
+ "pages": {
+  "/prism": {
+   "violations": [],
+   "themeScriptRan": true,
+   "sidebarVarSet": true,
+   "hydrated": true,
+   "nonceScripts": 13,
+   "scripts": 13,
+   "title": "Pull Request List · PRISM"
+  },
+  "/settings": {
+   "violations": [],
+   "themeScriptRan": true,
+   "sidebarVarSet": true,
+   "hydrated": true,
+   "nonceScripts": 12,
+   "scripts": 12,
+   "title": "Settings · PRISM"
+  },
+  "/does-not-exist": {
+   "violations": [],
+   "themeScriptRan": true,
+   "sidebarVarSet": true,
+   "hydrated": true,
+   "nonceScripts": 11,
+   "scripts": 11,
+   "title": "PRISM"
+  }
+ },
+ "control": {
+  "handlerRan": true,
+  "violations": [
+   {
+    "d": "script-src-attr",
+    "b": "inline",
+    "s": "",
+    "disp": "report"
+   },
+   {
+    "d": "script-src-attr",
+    "b": "inline",
+    "s": "",
+    "disp": "report"
+   },
+   {
+    "d": "script-src-attr",
+    "b": "inline",
+    "s": "",
+    "disp": "report"
+   }
+  ]
+ }
+}

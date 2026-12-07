@@ -39,7 +39,7 @@ function imageSrc(repoId: string, docPath: string, imagePath: string, ref: strin
   return `/api/prism/docs/image?${new URLSearchParams({ repositoryId: repoId, doc: docPath, path: imagePath, ...(ref ? { ref } : {}) }).toString()}`;
 }
 
-export type DocContext = { repoId: string; docPath: string; openable: ReadonlySet<string>; /** "owner/name" of this repository, for #123, @user and commit links. */ repoFullName?: string; /** Pull request number -> PRISM id, for the ones PRISM has synchronised. */ prs?: Readonly<Record<number, number>>; /** The branch being read; null is the default branch. */ ref?: string | null };
+export type DocContext = { repoId: string; docPath: string; openable: ReadonlySet<string>; /** "owner/name" of this repository, for #123, @user and commit links. */ repoFullName?: string; /** Pull request number -> PRISM id, for the ones PRISM has synchronised. */ prs?: Readonly<Record<number, number>>; /** The branch being read; null is the default branch. */ ref?: string | null; /** Pixel size of the repository pictures this document embeds (path -> size), where it could be read; a picture without an entry gets no width/height. */ imageSizes?: Readonly<Record<string, { width: number; height: number }>> };
 
 const CALLOUTS: Record<string, { label: string; icon: typeof Info; box: string; title: string }> = {
   note: { label: "Note", icon: Info, box: "border-sky-500 bg-sky-50", title: "text-sky-800" },
@@ -54,7 +54,7 @@ const KEY_STYLE = { PK: "bg-amber-400/20 text-amber-200", FK: "bg-sky-400/20 tex
 /** A CREATE TABLE as a table card: type, column, key badges. The original SQL stays one click away. */
 function TableCard({ table }: { table: SqlTable }) {
   return (
-    <table className="w-full min-w-[18rem] max-w-md border-collapse overflow-hidden rounded-lg border border-blue-700/70 bg-slate-950 text-[13px] text-slate-100">
+    <table className="w-full min-w-[18rem] max-w-md border-collapse overflow-hidden rounded-lg border border-blue-700/70 bg-slate-950 text-[0.8125rem] text-slate-100">
       <caption className="border-b border-blue-700/70 bg-slate-950 px-3 py-2 text-center text-sm font-semibold uppercase tracking-wide text-white">{table.name}</caption>
       <tbody>
         {table.columns.map((c, i) => (
@@ -62,7 +62,7 @@ function TableCard({ table }: { table: SqlTable }) {
             <td className="whitespace-nowrap px-3 py-1.5 font-mono text-xs text-sky-200">{c.type}</td>
             <td className="px-3 py-1.5 font-mono text-xs font-medium">{c.name}</td>
             <td className="w-24 whitespace-nowrap px-3 py-1.5 text-right">
-              {c.keys.map((k) => <span key={k} className={`ml-1 rounded px-1.5 py-0.5 font-mono text-[10px] font-semibold ${KEY_STYLE[k]}`}>{k}</span>)}
+              {c.keys.map((k) => <span key={k} className={`ml-1 rounded px-1.5 py-0.5 font-mono text-[0.625rem] font-semibold ${KEY_STYLE[k]}`}>{k}</span>)}
             </td>
           </tr>
         ))}
@@ -78,7 +78,7 @@ function heading(level: 1 | 2 | 3 | 4 | 5 | 6, slug: (t: string) => string, cls:
     return (
       <Tag id={id} className={`group scroll-mt-4 ${cls}`}>
         {children}
-        <a href={`#${id}`} aria-label="Link to this section" className="ml-2 text-slate-400 no-underline opacity-0 hover:text-indigo-700 focus:opacity-100 group-hover:opacity-100">
+        <a href={`#${id}`} aria-label="Link to this section" className="ml-2 text-slate-500 no-underline opacity-0 hover:text-indigo-700 focus:opacity-100 group-hover:opacity-100">
           #
         </a>
       </Tag>
@@ -111,7 +111,7 @@ function docComponents(ctx: DocContext): Components {
     img: ({ src, alt }) => {
       const t = resolveTarget(ctx.docPath, typeof src === "string" ? src : null);
       if (t.kind === "repo" && imageContentType(t.path)) {
-        return <ZoomImage src={imageSrc(ctx.repoId, ctx.docPath, t.path, ctx.ref ?? null)} alt={alt ?? ""} className="my-3 h-auto max-w-full rounded border border-slate-200" />;
+        return <ZoomImage src={imageSrc(ctx.repoId, ctx.docPath, t.path, ctx.ref ?? null)} alt={alt ?? ""} name={t.path.slice(t.path.lastIndexOf("/") + 1)} width={ctx.imageSizes?.[t.path]?.width} height={ctx.imageSizes?.[t.path]?.height} className="my-3 h-auto max-w-full rounded border border-slate-200" />;
       }
       const safe = t.kind === "external" ? safeLink(t.href) : null;
       return (
@@ -196,7 +196,7 @@ function docComponents(ctx: DocContext): Components {
 
 export default function DocMarkdown({ markdown, ctx }: { markdown: string; ctx: DocContext }) {
   return (
-    <div className="text-[15px] leading-7 text-slate-800 break-words [&>*:first-child]:mt-0">
+    <div className="text-[0.9375rem] leading-7 text-slate-800 break-words [&>*:first-child]:mt-0">
       <ReactMarkdown
         remarkPlugins={[remarkGfm, [remarkMath, { singleDollarTextMath: false }], remarkCallouts, remarkDetails, ...(ctx.repoFullName ? [[remarkAutolinks, { repo: ctx.repoFullName, prs: ctx.prs ?? {} }] as [typeof remarkAutolinks, Parameters<typeof remarkAutolinks>[0]]] : [])]}
         // Math is typeset AFTER sanitising: only the plain math markers survive the allow-list, and KaTeX's own output (which the allow-list would strip) is not user markup. `trust` stays off, so \href, \url and friends are refused.

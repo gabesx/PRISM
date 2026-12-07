@@ -1,3 +1,4 @@
+import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import FilesView from "@/components/prism/pulls/detail/FilesView";
 import { MentionProvider } from "@/components/prism/pulls/detail/MentionPeople";
@@ -8,6 +9,12 @@ import { loadNotes } from "@/lib/prism/pulls/notes";
 import { parseFilesParams } from "@/lib/prism/pulls/filesParams";
 
 export const dynamic = "force-dynamic";
+
+/** The tab title names the pull request and the tab (the same cached load as the page below). */
+export async function generateMetadata({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<Record<string, string | string[] | undefined>> }): Promise<Metadata> {
+  const { pr } = await pageContext(params, searchParams);
+  return { title: `Files changed · #${pr.number} ${pr.title}` };
+}
 
 const REASON: Record<string, string> = {
   not_configured: "The GitHub connection is not configured on this server.",

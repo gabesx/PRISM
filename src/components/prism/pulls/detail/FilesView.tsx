@@ -39,7 +39,7 @@ function Code({ text, lang }: { text: string; lang: string | null }) {
 
 const ROW = { add: "bg-emerald-50", del: "bg-red-50", ctx: "", hunk: "bg-sky-50 text-sky-800", note: "text-slate-500 italic" } as const;
 const MARK = { add: "+", del: "-", ctx: " ", hunk: "", note: "" } as const;
-const NUM = "relative w-12 select-none px-2 text-right align-top text-xs text-slate-400";
+const NUM = "relative w-12 select-none px-2 text-right align-top text-xs text-slate-500";
 
 type NoteCtx = { id: number; place: NotePlacement; canAdd: boolean; headSha: string | null; canComment: boolean };
 
@@ -47,7 +47,7 @@ type NoteCtx = { id: number; place: NotePlacement; canAdd: boolean; headSha: str
 function AddButton({ line, side }: { line: number; side: "L" | "R" }) {
   return (
     <button type="button" data-add-comment="" data-line={line} data-side={side} aria-label={`Add a dashboard comment on ${side === "L" ? "old" : "new"} line ${line}`}
-      className="absolute left-0.5 top-0.5 flex h-4 w-4 items-center justify-center rounded bg-indigo-600 text-[11px] font-bold leading-none text-white opacity-0 group-hover:opacity-100 focus:opacity-100 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500">
+      className="absolute left-0.5 top-0.5 flex h-4 w-4 items-center justify-center rounded bg-[#4f46e5] text-[0.6875rem] font-bold leading-none text-white opacity-0 group-hover:opacity-100 focus:opacity-100 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500">
       +
     </button>
   );
@@ -106,7 +106,7 @@ function Unified({ anchor, lines, placement, lang, now, notes }: { anchor: strin
                   <td className={NUM} aria-label={l.oldNo !== null ? `old line ${l.oldNo}` : undefined}>{notes.canAdd && l.kind === "del" && l.oldNo !== null && <AddButton line={l.oldNo} side="L" />}{l.oldNo ?? ""}</td>
                   <td className={NUM} aria-label={l.newNo !== null ? `new line ${l.newNo}` : undefined}>{notes.canAdd && l.kind !== "del" && l.newNo !== null && <AddButton line={l.newNo} side="R" />}{l.newNo ?? ""}</td>
                   <td className="whitespace-pre-wrap break-all px-3">
-                    <span className="select-none text-slate-400" aria-hidden="true">{MARK[l.kind]}</span>
+                    <span className="select-none text-slate-500" aria-hidden="true">{MARK[l.kind]}</span>
                     <span className="sr-only">{l.kind === "add" ? "added: " : l.kind === "del" ? "removed: " : ""}</span>
                     <Code text={l.text} lang={lang} />
                   </td>
@@ -258,7 +258,7 @@ export default function FilesView({ id, data, params, from, now, notes }: { id: 
       <p role="status" className="text-sm text-slate-600">
         {shown.length} {shown.length === 1 ? "file" : "files"}
         {shown.length !== files.length ? ` of ${files.length}` : ""}, <span className="text-emerald-700">+{adds}</span> <span className="text-red-700">−{dels}</span>
-        {data.cached ? <span className="ml-2 text-xs text-slate-400">(read from GitHub less than 5 minutes ago)</span> : null}
+        {data.cached ? <span className="ml-2 text-xs text-slate-500">(read from GitHub less than 5 minutes ago)</span> : null}
       </p>
       {!complete && <p role="status" className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">This pull request changes more files than PRISM reads (the first {files.length}). The list is incomplete; open the pull request on GitHub for the rest.</p>}
 

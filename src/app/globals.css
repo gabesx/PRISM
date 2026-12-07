@@ -12,6 +12,11 @@
 }
 
 :root {
+  /* Light unless the `dark` class says otherwise: the <meta name="color-scheme"> (layout.tsx) allows both, the page's own choice wins here. */
+  color-scheme: light;
+  /* Tailwind's slate-500 (#62748e) is 4.3:1 on the page background and on tinted rows: just under AA for small text. A few percent darker clears 4.5:1 on every
+     surface the app uses it on. Dark mode re-points this variable below (`.dark`), which is later in the file and wins. */
+  --color-slate-500: #5c6e88;
   --background: #f8fafc;
   --foreground: #0f172a;
 
@@ -125,6 +130,16 @@ body.col-resizing {
 
   .skeleton-shimmer::after {
     animation: none;
+  }
+}
+
+/* ---- Accessibility: keyboard focus in forced-colors mode (Windows High Contrast) ------------------------------------------------ */
+/* The focus rings are box-shadows (Tailwind `ring`) and many controls remove the outline; forced-colors mode drops box-shadows, which would leave no
+   focus indicator at all. Unlayered, so it wins over the utility layers. */
+@media (forced-colors: active) {
+  :focus-visible {
+    outline: 2px solid Highlight;
+    outline-offset: 2px;
   }
 }
 
