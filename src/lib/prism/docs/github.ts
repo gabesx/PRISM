@@ -14,11 +14,11 @@ export const MAX_IMAGE_BYTES = 5_000_000;
 export type Deps = { fetch?: FetchLike };
 const headers = (token: string, accept = "application/vnd.github+json") => ({ Authorization: `Bearer ${token}`, Accept: accept, "X-GitHub-Api-Version": "2022-11-28" });
 
-async function get(path: string, token: string, deps: Deps, accept?: string): Promise<Response> {
+async function get(path: string, token: string, deps: Deps, accept?: string, timeoutMs = TIMEOUT_MS): Promise<Response> {
   const f = deps.fetch ?? ((u, i) => fetch(u, i));
   let res: Response;
   try {
-    res = await f(`${GITHUB_API_URL}${path}`, { headers: headers(token, accept), signal: AbortSignal.timeout(TIMEOUT_MS), cache: "no-store" });
+    res = await f(`${GITHUB_API_URL}${path}`, { headers: headers(token, accept), signal: AbortSignal.timeout(timeoutMs), cache: "no-store" });
   } catch {
     throw new PrismGithubError("network", null);
   }
@@ -132,6 +132,29 @@ export async function getRawFile(token: string, repoId: string, path: string, br
   const type = res.headers.get("content-type") ?? "";
   if (type.includes("json") && !type.includes("vnd.github.raw")) throw new PrismGithubError("not_found", 404); // directory listing, symlink or submodule description
   return readCapped(res, maxBytes);
+}
+
+/**
+ * The FIRST `maxBytes` of a file, then the connection is dropped: enough to read an image's size without downloading the picture. Same request as
+ * getRawFile (same host, same token, GET), but a longer file is not an error, and the timeout is the caller's.
+ */
+export async function getRawFilePrefix(token: string, repoId: string, path: string, branch: string, maxBytes: number, timeoutMs: number, deps: Deps = {}): Promise<Buffer> {
+  const encoded = path.split("/").map(encodeURIComponent).join("/");
+  const res = await get(`/repositories/${repoId}/contents/${encoded}?ref=${encodeURIComponent(branch)}`, token, deps, "application/vnd.github.raw+json", timeoutMs);
+  const type = res.headers.get("content-type") ?? "";
+  if (type.includes("json") && !type.includes("vnd.github.raw")) throw new PrismGithubError("not_found", 404);
+  const reader = res.body?.getReader();
+  if (!reader) return Buffer.alloc(0);
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  while (total < maxBytes) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    chunks.push(value);
+    total += value.byteLength;
+  }
+  await reader.cancel().catch(() => undefined);
+  return Buffer.concat(chunks).subarray(0, maxBytes);
 }
 
 /** A Markdown file as text, via the JSON contents answer so that its TYPE is known: only a regular file is read (a symlink, folder or submodule is not_found). */

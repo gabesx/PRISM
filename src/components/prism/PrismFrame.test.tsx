@@ -22,4 +22,15 @@ describe("PrismFrame", () => {
   it("does not treat a look-alike path as Docs", () => {
     expect(html("/prism/docsx")).toContain("SIDEBAR");
   });
+  // A11Y-05: the first Tab stop skips the sidebar and lands on <main> (WCAG 2.4.1).
+  it("starts with a skip link to the main region, on every layout", () => {
+    for (const p of ["/prism", "/prism/docs/42"]) {
+      const out = html(p);
+      const skip = out.indexOf('href="#main-content"');
+      expect(skip, p).toBeGreaterThan(-1);
+      expect(skip, p).toBeLessThan(out.indexOf("SIDEBAR")); // before the sidebar in the tab order
+      expect(out, p).toMatch(/<main id="main-content" tabindex="-1"/);
+      expect(out.match(/<main /g), p).toHaveLength(1);
+    }
+  });
 });

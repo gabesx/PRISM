@@ -40,7 +40,8 @@ describe("PrismSidebar", () => {
   });
   it("makes the profile block the GitHub menu: a closed button, nothing fetched until it is opened", () => {
     const html = renderToStaticMarkup(<PrismSidebar userName="Emile" />);
-    expect(html).toMatch(/<button[^>]*aria-haspopup="true"[^>]*aria-expanded="false"/);
+    expect(html).toMatch(/<button[^>]*aria-expanded="false"/);
+    expect(html).not.toContain("aria-haspopup"); // the panel is a region, not a menu (A11Y-08)
     expect(html).not.toContain("Link GitHub account");
   });
   it("is a labelled navigation landmark", () => {

@@ -92,11 +92,11 @@ export default function NotificationBell({ align = "right" }: { align?: "left" |
 
   return (
     <div ref={box} className="relative">
-      <button type="button" onClick={() => { setOpen((o) => !o); if (!open) void load(); }} aria-label={unread > 0 ? `Notifications, ${unread} unread` : "Notifications"} aria-expanded={open} aria-haspopup="true"
+      <button type="button" onClick={() => { setOpen((o) => !o); if (!open) void load(); }} aria-label={unread > 0 ? `Notifications, ${unread} unread` : "Notifications"} aria-expanded={open}
         className="relative inline-flex h-9 w-9 items-center justify-center rounded-lg text-slate-600 hover:bg-slate-100 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500">
         <Bell size={18} aria-hidden="true" />
         {unread > 0 && (
-          <span aria-hidden="true" className="absolute right-0.5 top-0.5 flex min-w-4 items-center justify-center rounded-full bg-red-600 px-1 text-[10px] font-semibold leading-4 text-white">
+          <span aria-hidden="true" className="absolute right-0.5 top-0.5 flex min-w-4 items-center justify-center rounded-full bg-red-600 px-1 text-[0.625rem] font-semibold leading-4 text-white">
             {unread > 99 ? "99+" : unread}
           </span>
         )}
@@ -123,7 +123,7 @@ export default function NotificationBell({ align = "right" }: { align?: "left" |
                     </p>
                     <p className="mt-0.5 truncate text-xs text-slate-500">{n.pullRequest.title}</p>
                     <p className="mt-0.5 line-clamp-2 text-xs text-slate-600">{n.excerpt ?? <em>This comment was deleted.</em>}</p>
-                    <p className="mt-0.5 text-xs text-slate-400">{timeAgo(n.createdAt, now)}</p>
+                    <p className="mt-0.5 text-xs text-slate-500">{timeAgo(n.createdAt, now)}</p>
                   </Link>
                 </li>
               ))}

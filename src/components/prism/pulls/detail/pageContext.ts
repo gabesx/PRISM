@@ -1,7 +1,11 @@
+import { cache } from "react";
 import { notFound } from "next/navigation";
 import { parseId, prismPageUser } from "@/lib/prism/gate";
-import { loadPullRequest } from "@/lib/prism/pulls/detail";
+import { loadPullRequest as loadPullRequestUncached } from "@/lib/prism/pulls/detail";
 import { currentTime } from "../format";
+
+// One load per request: a page's generateMetadata (the tab title) and the page itself both ask for the same pull request.
+const loadPullRequest = cache(loadPullRequestUncached);
 
 type Search = Record<string, string | string[] | undefined>;
 

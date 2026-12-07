@@ -8,7 +8,7 @@ describe("NotificationBell", () => {
   it("renders a closed bell button first (the list opens on click and loads after mount)", () => {
     const h = renderToStaticMarkup(<NotificationBell />);
     expect(h).toContain('aria-label="Notifications"');
-    expect(h).toContain('aria-haspopup="true"');
+    expect(h).not.toContain("aria-haspopup"); // the panel is a region, not a menu: aria-haspopup="true" would announce a menu that is not there (A11Y-08)
     expect(h).toContain('aria-expanded="false"');
     expect(h).not.toContain('role="region"');
   });

@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { PrismGithubError } from "../github/errors";
-import { getRawFile, getRepository, getTextFile, getTree, listUserRepositories } from "./github";
+import { getRawFile, getRawFilePrefix, getRepository, getTextFile, getTree, listUserRepositories } from "./github";
 
 const repo = (id: number, full: string, extra: Record<string, unknown> = {}) => ({ id, full_name: full, default_branch: "main", private: true, archived: false, ...extra });
 const ok = (body: unknown, init: ResponseInit = {}) => new Response(JSON.stringify(body), { status: 200, headers: { "content-type": "application/json" }, ...init });
@@ -133,5 +133,25 @@ describe("getLastCommit", () => {
     expect(await getLastCommit("t", "42", "a.md", "main", { fetch: reply([]) as never })).toBeNull();
     const c = await getLastCommit("t", "42", "a.md", "main", { fetch: reply([{ sha: "abcdef1", commit: { message: "m", author: { name: "N", date: "nonsense" } }, author: { login: "bad login!" } }]) as never });
     expect(c).toMatchObject({ authorLogin: null, date: null, authorName: "N" });
+  });
+});
+
+describe("getRawFilePrefix", () => {
+  const stream = (chunks: number[][], onCancel?: () => void) => new Response(new ReadableStream({ start(c) { for (const k of chunks) c.enqueue(Uint8Array.from(k)); c.close(); }, cancel: onCancel }), { status: 200, headers: { "content-type": "application/vnd.github.raw+json" } });
+  it("returns only the first bytes and drops the connection, even when the file is far longer (no error)", async () => {
+    let cancelled = false;
+    const f = vi.fn(async () => stream([[1, 2, 3, 4], [5, 6, 7, 8], [9, 10, 11, 12]], () => { cancelled = true; }));
+    const out = await getRawFilePrefix("ghu_t", "42", "img/a b.png", "main", 6, 1000, { fetch: f as never });
+    expect([...out]).toEqual([1, 2, 3, 4, 5, 6]);
+    expect(cancelled).toBe(true);
+    const [url, init] = f.mock.calls[0] as unknown as [string, RequestInit];
+    expect(url).toBe("https://api.github.com/repositories/42/contents/img/a%20b.png?ref=main");
+    expect(init.method ?? "GET").toBe("GET");
+    expect((init.headers as Record<string, string>).Authorization).toBe("Bearer ghu_t");
+  });
+  it("returns a short file whole, treats a folder as not found, and passes GitHub's failures on", async () => {
+    expect([...(await getRawFilePrefix("t", "42", "a.png", "main", 100, 1000, { fetch: (async () => stream([[7, 8]])) as never }))]).toEqual([7, 8]);
+    expect((await getRawFilePrefix("t", "42", "d", "main", 100, 1000, { fetch: (async () => ok([{ name: "x" }])) as never }).catch((e) => e)).kind).toBe("not_found");
+    expect((await getRawFilePrefix("t", "42", "a.png", "main", 100, 1000, { fetch: (async () => new Response("{}", { status: 401 })) as never }).catch((e) => e)).kind).toBe("unauthorized");
   });
 });

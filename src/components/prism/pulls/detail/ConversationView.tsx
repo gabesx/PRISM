@@ -19,7 +19,7 @@ function Who({ author }: { author: Author }) {
     <span className="font-medium text-slate-900">
       {author.login ?? "A deleted account"}
       {author.isBot && (
-        <span className="ml-1.5 inline-flex items-center gap-0.5 rounded bg-slate-100 px-1 py-0.5 align-middle text-[10px] font-medium uppercase tracking-wide text-slate-600">
+        <span className="ml-1.5 inline-flex items-center gap-0.5 rounded bg-slate-100 px-1 py-0.5 align-middle text-[0.625rem] font-medium uppercase tracking-wide text-slate-600">
           <Bot size={10} aria-hidden="true" />
           bot
         </span>

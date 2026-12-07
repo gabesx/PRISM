@@ -14,7 +14,7 @@ const MAX_DEPTH = 14;
 const MAX_JSON_BYTES = 1_000_000;
 
 function Scalar({ v }: { v: unknown }) {
-  if (v === null) return <span className="text-slate-400">null</span>;
+  if (v === null) return <span className="text-slate-500">null</span>;
   if (typeof v === "string") return <span className="break-all text-emerald-700">&quot;{v.length > 300 ? `${v.slice(0, 300)}…` : v}&quot;</span>;
   if (typeof v === "number") return <span className="text-sky-700">{String(v)}</span>;
   return <span className="text-violet-700">{String(v)}</span>;
@@ -34,8 +34,8 @@ function Node({ name, value, depth }: { name: string | null; value: unknown; dep
           {label}<span className="text-slate-500">{l}{entries.length === 0 ? r : <span className="group-open/json:hidden"> {entries.length} {Array.isArray(value) ? "items" : "keys"} {r}</span>}</span>
         </summary>
         <ul className="ml-3 border-l border-slate-200 pl-2">
-          {depth >= MAX_DEPTH ? <li className="py-0.5 pl-4 text-slate-400">… (nested too deep to show)</li> : entries.slice(0, MAX_CHILDREN).map(([k, v]) => <Node key={k} name={Array.isArray(value) ? `[${k}]` : k} value={v} depth={depth + 1} />)}
-          {depth < MAX_DEPTH && entries.length > MAX_CHILDREN && <li className="py-0.5 pl-4 text-slate-400">… {entries.length - MAX_CHILDREN} more</li>}
+          {depth >= MAX_DEPTH ? <li className="py-0.5 pl-4 text-slate-500">… (nested too deep to show)</li> : entries.slice(0, MAX_CHILDREN).map(([k, v]) => <Node key={k} name={Array.isArray(value) ? `[${k}]` : k} value={v} depth={depth + 1} />)}
+          {depth < MAX_DEPTH && entries.length > MAX_CHILDREN && <li className="py-0.5 pl-4 text-slate-500">… {entries.length - MAX_CHILDREN} more</li>}
         </ul>
         {entries.length > 0 && <span className="text-slate-500">{r}</span>}
       </details>
@@ -51,7 +51,7 @@ export function JsonView({ text }: { text: string }) {
   const pretty = JSON.stringify(parsed, null, 2);
   return (
     <div className="space-y-3">
-      <div className="overflow-x-auto rounded-lg border border-slate-200 bg-white p-3 font-mono text-[13px] leading-6"><ul><Node name={null} value={parsed} depth={0} /></ul></div>
+      <div className="overflow-x-auto rounded-lg border border-slate-200 bg-white p-3 font-mono text-[0.8125rem] leading-6"><ul><Node name={null} value={parsed} depth={0} /></ul></div>
       <details className="text-xs text-slate-500"><summary className="cursor-pointer">Show pretty-printed text</summary><div className="mt-2"><TextBlock text={pretty} /></div></details>
     </div>
   );

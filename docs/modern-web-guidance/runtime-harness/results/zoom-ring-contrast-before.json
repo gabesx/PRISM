@@ -1,0 +1,69 @@
+{
+ "zoom": {
+  "triggerNames": [
+   "Enlarge: ",
+   "Enlarge: Architecture diagram"
+  ],
+  "opened": true,
+  "nativeDialog": false,
+  "activeAfterOpen": "Close",
+  "tabSequence": [
+   "before(OUTSIDE)",
+   "Enlarge: (OUTSIDE)",
+   "Enlarge: Architecture diagram(OUTSIDE)",
+   "after(OUTSIDE)",
+   "Zoom out",
+   "Zoom in",
+   "Reset zoom",
+   "Close",
+   "BODY(OUTSIDE)",
+   "before(OUTSIDE)",
+   "Enlarge: (OUTSIDE)",
+   "Enlarge: Architecture diagram(OUTSIDE)",
+   "after(OUTSIDE)",
+   "Zoom out"
+  ],
+  "focusEscapedDialog": true,
+  "closedAfterEsc": true,
+  "activeAfterClose": "BODY",
+  "focusReturnedToTrigger": false
+ },
+ "ring": {
+  "none": {
+   "id": "a",
+   "focusVisible": true,
+   "outlineStyle": "none",
+   "outlineWidth": "1px",
+   "boxShadow": "(shadow)"
+  },
+  "active": {
+   "id": "a",
+   "focusVisible": true,
+   "outlineStyle": "none",
+   "outlineWidth": "1px",
+   "boxShadow": "none"
+  }
+ },
+ "contrast": {
+  "light": [
+   {
+    "id": "#ts",
+    "msg": "Element has insufficient color contrast of 2.63 (foreground color: #90a1b9, background color: #ffffff, font size: 9.0pt (12px), font weight: normal). Expected contrast ratio of 4.5:1"
+   },
+   {
+    "id": "#ln",
+    "msg": "Element has insufficient color contrast of 2.49 (foreground color: #90a1b9, background color: #ecfdf5, font size: 9.0pt (12px), font weight: normal). Expected contrast ratio of 4.5:1"
+   },
+   {
+    "id": "#nr",
+    "msg": "Element has insufficient color contrast of 2.63 (foreground color: #90a1b9, background color: #ffffff, font size: 12.0pt (16px), font weight: normal). Expected contrast ratio of 4.5:1"
+   }
+  ],
+  "dark": [
+   {
+    "id": "#ln",
+    "msg": "Element has insufficient color contrast of 4.34 (foreground color: #7e8ca8, background color: #102b3a, font size: 9.0pt (12px), font weight: normal). Expected contrast ratio of 4.5:1"
+   }
+  ]
+ }
+}

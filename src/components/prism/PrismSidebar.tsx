@@ -20,7 +20,7 @@ const ITEMS: { view: ListView; icon: typeof GitPullRequest }[] = [
   { view: "review-requests", icon: Eye },
 ];
 const item = (on: boolean) =>
-  `flex items-center gap-3 rounded-xl px-3.5 py-2.5 sb-collapsed:justify-center sb-collapsed:px-0 text-[15px] whitespace-nowrap transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 ${on ? "bg-gradient-to-r from-indigo-600 to-violet-600 font-medium text-white shadow-lg shadow-indigo-600/30" : "text-slate-600 hover:bg-slate-100 hover:text-slate-900"}`;
+  `flex items-center gap-3 rounded-xl px-3.5 py-2.5 sb-collapsed:justify-center sb-collapsed:px-0 text-[0.9375rem] whitespace-nowrap transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 ${on ? "bg-gradient-to-r from-indigo-600 to-violet-600 font-medium text-white shadow-lg shadow-indigo-600/30" : "text-slate-600 hover:bg-slate-100 hover:text-slate-900"}`;
 
 export default function PrismSidebar({ userName }: { userName?: string }) {
   const pathname = usePathname();

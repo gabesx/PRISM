@@ -44,7 +44,7 @@ export default function PrDetailFrame({ pr, active, from, now, children }: { pr:
 
       <header className="space-y-2">
         <h1 className="text-xl font-semibold text-slate-900 break-words">
-          {pr.title} <span className="font-normal text-slate-400">#{pr.number}</span>
+          {pr.title} <span className="font-normal text-slate-500">#{pr.number}</span>
         </h1>
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 text-sm text-slate-600">
           <span className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-xs font-medium ${STATE_STYLE[tone]}`}>
@@ -89,7 +89,7 @@ export default function PrDetailFrame({ pr, active, from, now, children }: { pr:
         </ul>
       </nav>
       <div>{children}</div>
-      <p className="text-xs text-slate-400">Read-only copy of GitHub, refreshed {timeAgo(pr.syncedAt, now)}.</p>
+      <p className="text-xs text-slate-500">Read-only copy of GitHub, refreshed {timeAgo(pr.syncedAt, now)}.</p>
     </div>
   );
 }

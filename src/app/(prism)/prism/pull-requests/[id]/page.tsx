@@ -1,3 +1,4 @@
+import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import { MentionProvider } from "@/components/prism/pulls/detail/MentionPeople";
 import DashboardNotes from "@/components/prism/pulls/detail/DashboardNotes";
@@ -10,6 +11,12 @@ import { executorChoices } from "@/lib/prism/pulls/executor";
 import { loadNotes } from "@/lib/prism/pulls/notes";
 
 export const dynamic = "force-dynamic";
+
+/** The tab title names the pull request and the tab (the same cached load as the page below). */
+export async function generateMetadata({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<Record<string, string | string[] | undefined>> }): Promise<Metadata> {
+  const { pr } = await pageContext(params, searchParams);
+  return { title: `Conversation · #${pr.number} ${pr.title}` };
+}
 
 /** Conversation: the description, comments and reviews in GitHub's order (read-only), then the dashboard-only comments, with the sidebar. */
 export default async function ConversationPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<Record<string, string | string[] | undefined>> }) {

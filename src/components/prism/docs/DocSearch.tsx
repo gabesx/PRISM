@@ -39,12 +39,12 @@ export default function DocSearch({ repoId, defaultBranch, branch }: { repoId: s
         <input value={q} onChange={(e) => { setQ(e.target.value); if (!e.target.value) setState({ status: "idle" }); }} type="search" placeholder="Search in documents…" aria-label="Search in documents" maxLength={100} className="w-full rounded-lg border border-slate-200 bg-slate-50 py-1.5 pl-8 pr-2.5 text-xs focus:bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500" />
       </form>
       <div role="status" aria-live="polite">
-        {state.status === "loading" && <p className="px-1 text-[11px] text-slate-400">Searching…</p>}
-        {state.status === "error" && <p className="px-1 text-[11px] text-red-700">{state.message}</p>}
+        {state.status === "loading" && <p className="px-1 text-[0.6875rem] text-slate-500">Searching…</p>}
+        {state.status === "error" && <p className="px-1 text-[0.6875rem] text-red-700">{state.message}</p>}
       </div>
       {state.status === "done" && (
         <div className="max-h-72 overflow-y-auto rounded-xl border border-slate-200 bg-white">
-          <p className="border-b border-slate-100 px-3 py-1.5 text-[11px] text-slate-500">
+          <p className="border-b border-slate-100 px-3 py-1.5 text-[0.6875rem] text-slate-500">
             {state.hits.length === 0 ? `No document mentions “${state.term}”.` : `${state.hits.length} document${state.hits.length === 1 ? "" : "s"}`} on <span className="font-mono">{defaultBranch}</span>
             {branch !== defaultBranch ? ". Results open on the default branch." : ""}
           </p>
@@ -53,7 +53,7 @@ export default function DocSearch({ repoId, defaultBranch, branch }: { repoId: s
               <li key={h.path} className="border-b border-slate-100 last:border-0">
                 <Link href={`/prism/docs/${encodeURIComponent(repoId)}/${h.path.split("/").map(encodeURIComponent).join("/")}`} className="block px-3 py-2 hover:bg-slate-50 focus:outline-none focus-visible:bg-slate-50">
                   <span className="block truncate font-mono text-xs font-semibold text-indigo-700">{h.path}</span>
-                  {h.fragments.map((f, i) => <span key={i} className="mt-0.5 line-clamp-2 block text-[11px] text-slate-500">{f}</span>)}
+                  {h.fragments.map((f, i) => <span key={i} className="mt-0.5 line-clamp-2 block text-[0.6875rem] text-slate-500">{f}</span>)}
                 </Link>
               </li>
             ))}

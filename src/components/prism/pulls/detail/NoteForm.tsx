@@ -4,6 +4,7 @@ import { useRouter } from "next/navigation";
 import { useId, useRef, useState } from "react";
 import { activeMention, filterPeople, type Person } from "@/lib/prism/pulls/mentions";
 import { useMentionPeople } from "./MentionPeople";
+import { isImeComposing } from "@/lib/imeKey";
 
 const MAX = 10_000;
 const field = "w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500";
@@ -52,7 +53,7 @@ export function NoteForm({ pullRequestId, parentId, noteId, location, initial = 
     });
   }
   function onKeyDown(e: React.KeyboardEvent<HTMLTextAreaElement>) {
-    if (!pick) return;
+    if (!pick || isImeComposing(e.nativeEvent)) return; // while an IME composes, Enter and the arrows are its own
     if (e.key === "ArrowDown" || e.key === "ArrowUp") {
       e.preventDefault();
       setPick({ ...pick, index: (pick.index + (e.key === "ArrowDown" ? 1 : pick.items.length - 1)) % pick.items.length });

@@ -5,7 +5,8 @@ import { prismPageUser } from "@/lib/prism/gate";
 import { connectionState } from "@/lib/prism/docs/connection";
 import { listUserRepositories } from "@/lib/prism/docs/github";
 import { buildTree, isOpenableIn, isTextKind, nearestVisibleDir, safeRepoPath, visibleEntries, type DocsTab, type TreeEntry } from "@/lib/prism/docs/paths";
-import { checkDocPath, docsScope, readDocument, readLastCommit, readTree, withDocs, type DocsFailure } from "@/lib/prism/docs/service";
+import { checkDocPath, docsScope, readDocument, readImageSizes, readLastCommit, readTree, withDocs, type DocsFailure } from "@/lib/prism/docs/service";
+import { embeddedImagePaths } from "@/lib/prism/docs/references";
 import { GITHUB_WEB_URL, isGithubId } from "@/lib/prism/constants";
 import DocMarkdown, { docHref } from "./DocMarkdown";
 import { docsLinkingEnabled } from "@/lib/prism/flags";
@@ -179,7 +180,14 @@ export default async function DocsView({ repoId, docSegments, searchParams }: Do
 
   const openApi = docRes?.ok && doc?.ok && (doc.kind === "json" || doc.kind === "yaml") ? readOpenApi(docRes.value.markdown, doc.kind) : null;
   const mdText = docRes?.ok && doc?.ok && (doc.kind === "markdown") ? docRes.value.markdown : "";
-  const prs = await syncedPullRequests(repository.id, mentionedPullRequests(mdText));
+  // Pictures the document embeds that exist in this person's tree: their sizes are read (bounded, cached) so the page can reserve their space.
+  const blobPaths = new Set(entries.filter((e) => e.type === "blob").map((e) => e.path));
+  const imagePaths = mdText && doc?.ok ? [...embeddedImagePaths(mdText, doc.path)].filter((p) => blobPaths.has(p)) : [];
+  const [prs, sizesRes] = await Promise.all([
+    syncedPullRequests(repository.id, mentionedPullRequests(mdText)),
+    imagePaths.length > 0 ? withDocs(user.id, "read", (c) => readImageSizes(c, repository.id, branch, imagePaths)) : Promise.resolve(null),
+  ]);
+  const imageSizes = sizesRes?.ok ? sizesRes.value : {}; // a failure here only means no reserved space
   const openable = new Set(entries.filter((e) => e.openable).map((e) => e.path));
   const docOk = doc?.ok && isOpenableIn(entries, doc.path);
   const activePath = doc?.ok ? doc.path : null;
@@ -201,16 +209,16 @@ export default async function DocsView({ repoId, docSegments, searchParams }: Do
         <div role="tablist" aria-label="View" className="grid grid-cols-2 rounded-xl border border-slate-200/70 bg-slate-100 p-1">
           {(["docs", "files"] as const).map((t) => (
             <Link key={t} role="tab" aria-selected={tab === t} href={link({ tab: t, dir: nearestVisibleDir(entries, t, dir) })} className={`rounded-lg px-2 py-1.5 text-center text-xs font-medium focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 ${tab === t ? "bg-white text-slate-900 shadow-sm" : "text-slate-600 hover:text-slate-900"}`}>
-              {t === "docs" ? <>Docs <span className="font-mono text-[10px] text-slate-400">.md</span></> : "All files"}
+              {t === "docs" ? <>Docs <span className="font-mono text-[0.625rem] text-slate-500">.md</span></> : "All files"}
             </Link>
           ))}
         </div>
       </div>
-      {tree.truncated && <p role="status" className="mx-3 mt-2.5 rounded-xl border border-amber-200 bg-amber-50 p-3 text-[11px] leading-snug text-amber-900"><strong>Incomplete tree:</strong> GitHub returned an incomplete file tree for this very large repository. Some files and folders are missing.</p>}
+      {tree.truncated && <p role="status" className="mx-3 mt-2.5 rounded-xl border border-amber-200 bg-amber-50 p-3 text-[0.6875rem] leading-snug text-amber-900"><strong>Incomplete tree:</strong> GitHub returned an incomplete file tree for this very large repository. Some files and folders are missing.</p>}
       <div className="min-h-0 flex-1 overflow-y-auto p-2.5">
         {nodes.length === 0 ? <p className="px-2 py-6 text-center text-xs text-slate-500">{tree.empty ? "This repository is empty." : tab === "docs" ? "No Markdown documents in this repository. Try All files." : "This folder is empty."}</p> : <FileTree nodes={nodes} activePath={activePath} open={openDirs} href={(path) => link({ path })} />}
       </div>
-      <p className="flex items-center justify-between gap-2 border-t border-slate-200 bg-white px-3 py-2 text-[11px] text-slate-400"><span className="truncate">{tab === "docs" ? "Showing .md files only" : "Markdown, JSON, YAML, CSV, SQL, pictures and PDFs open"}</span></p>
+      <p className="flex items-center justify-between gap-2 border-t border-slate-200 bg-white px-3 py-2 text-[0.6875rem] text-slate-500"><span className="truncate">{tab === "docs" ? "Showing .md files only" : "Markdown, JSON, YAML, CSV, SQL, pictures and PDFs open"}</span></p>
     </>
   );
 
@@ -243,7 +251,7 @@ export default async function DocsView({ repoId, docSegments, searchParams }: Do
           : doc.kind === "json" ? <JsonView text={docRes.value.markdown} />
           : doc.kind === "csv" ? <CsvView text={docRes.value.markdown} tab={doc.path.toLowerCase().endsWith(".tsv")} />
           : doc.kind === "yaml" || doc.kind === "sql" ? <DocMarkdown key={`${repository.id}:${branch}:${doc.path}`} markdown={fenced(doc.kind, docRes.value.markdown)} ctx={{ repoId: repository.id, docPath: doc.path, openable, ref: refQuery }} />
-          : <DocMarkdown key={`${repository.id}:${branch}:${doc.path}`} markdown={docRes.value.markdown} ctx={{ repoId: repository.id, docPath: doc.path, openable, ref: refQuery, repoFullName: repository.fullName, prs }} />
+          : <DocMarkdown key={`${repository.id}:${branch}:${doc.path}`} markdown={docRes.value.markdown} ctx={{ repoId: repository.id, docPath: doc.path, openable, ref: refQuery, repoFullName: repository.fullName, prs, imageSizes }} />
         ) : null}
       </DocsWorkspace>
     </div>
