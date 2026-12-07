@@ -1,6 +1,7 @@
 import { unified } from "unified";
 import remarkParse from "remark-parse";
 import remarkGfm from "remark-gfm";
+import { GITHUB_WEB_URL } from "../constants";
 
 // Two small remark plugins that give GitHub's own Markdown extras without ever interpreting raw HTML:
 //   remarkCallouts  "> [!NOTE]" (also TIP, IMPORTANT, WARNING, CAUTION) becomes a labelled callout
@@ -74,4 +75,69 @@ function walk(node: Node) {
 }
 export function remarkDetails() {
   return (tree: Node) => walk(tree);
+}
+
+// ---- #123, @user and commit SHAs -----------------------------------------------------------------------------------------------------------
+
+export type AutolinkOptions = {
+  /** "owner/name" of the repository the document is in. */
+  repo: string;
+  /** Pull request number -> PRISM's own id, for the pull requests PRISM has synchronised. Anything else links to GitHub. */
+  prs: Readonly<Record<number, number>>;
+};
+
+const LOGIN = "[A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?";
+// #123 | @login (not an e-mail address, not @org/team) | a 7-40 character hex string that has both digits and letters (so words and plain numbers are left alone)
+const AUTOLINK = new RegExp(`(?<![\\w&/#@.])#(\\d{1,7})(?!\\w)|(?<![\\w@/.])@(${LOGIN})(?![\\w@/-])|(?<![\\w/])([0-9a-f]{7,40})(?![\\w])`, "gi");
+const SKIP = new Set(["link", "linkReference", "image", "imageReference", "inlineCode", "code", "html", "definition", "footnoteReference", "footnoteDefinition", "math", "inlineMath", "heading"]);
+const MAX_LINKS = 200;
+
+/** The plain-text search for the PR numbers a document mentions, so the caller can look them up before rendering. */
+export function mentionedPullRequests(markdown: string, limit = 50): number[] {
+  const out = new Set<number>();
+  for (const m of markdown.matchAll(/(?<![\w&/#@.])#(\d{1,7})(?!\w)/g)) {
+    out.add(Number(m[1]));
+    if (out.size >= limit) break;
+  }
+  return [...out];
+}
+
+export function remarkAutolinks(opts: AutolinkOptions) {
+  let made = 0;
+  const link = (url: string, text: string): Node => ({ type: "link", children: [{ type: "text", value: text }], ...({ url } as object) });
+  const split = (value: string): Node[] | null => {
+    const parts: Node[] = [];
+    let last = 0;
+    AUTOLINK.lastIndex = 0;
+    for (let m = AUTOLINK.exec(value); m && made < MAX_LINKS; m = AUTOLINK.exec(value)) {
+      let node: Node | null = null;
+      if (m[1]) {
+        const n = Number(m[1]);
+        const id = opts.prs[n];
+        node = link(id ? `/prism/pull-requests/${id}` : `${GITHUB_WEB_URL}/${opts.repo}/issues/${n}`, m[0]);
+      } else if (m[2]) node = link(`${GITHUB_WEB_URL}/${m[2]}`, m[0]);
+      else if (m[3] && /\d/.test(m[3]) && /[a-f]/i.test(m[3])) node = link(`${GITHUB_WEB_URL}/${opts.repo}/commit/${m[3].toLowerCase()}`, m[3].length > 12 ? m[3].slice(0, 7) : m[3]);
+      if (!node) continue;
+      if (m.index > last) parts.push({ type: "text", value: value.slice(last, m.index) });
+      parts.push(node);
+      made++;
+      last = m.index + m[0].length;
+    }
+    if (!parts.length) return null;
+    if (last < value.length) parts.push({ type: "text", value: value.slice(last) });
+    return parts;
+  };
+  const walk = (node: Node) => {
+    if (!node.children) return;
+    const next: Node[] = [];
+    for (const c of node.children) {
+      if (c.type === "text" && c.value) next.push(...(split(c.value) ?? [c]));
+      else {
+        if (!SKIP.has(c.type)) walk(c);
+        next.push(c);
+      }
+    }
+    node.children = next;
+  };
+  return (tree: Node) => { made = 0; walk(tree); };
 }

@@ -107,3 +107,15 @@ describe("getRawFile", () => {
     expect((await getRawFile("t", "42", "a.png", "main", 4, { fetch: (async () => raw(new Uint8Array(10))) as never }).catch((e) => e)).status).toBe(413);
   });
 });
+
+import { cleanSearchTerm } from "./github";
+describe("cleanSearchTerm", () => {
+  it("keeps plain words and strips quotes, backslashes and control characters", () => {
+    expect(cleanSearchTerm("  hello   world ")).toBe("hello world");
+    expect(cleanSearchTerm('a" repo:x/y "b')).toBe("a repo:x/y b");
+    expect(cleanSearchTerm("a\\b\nc")).toBe("a b c");
+  });
+  it("refuses too short, too long or non-text input", () => {
+    for (const v of ["", "a", " a ", "x".repeat(101), null, 5, undefined]) expect(cleanSearchTerm(v), String(v)).toBeNull();
+  });
+});

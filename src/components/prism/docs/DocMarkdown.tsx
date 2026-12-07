@@ -10,8 +10,11 @@ import { createSlugger } from "@/lib/prism/docs/slug";
 import MermaidDiagram from "./MermaidDiagram";
 import CopyButton from "./CopyButton";
 import ZoomImage from "./ZoomImage";
-import { remarkCallouts, remarkDetails } from "@/lib/prism/docs/markdownPlugins";
-import { parseCreateTables, type SqlTable } from "@/lib/prism/docs/sqlTables";
+import { remarkAutolinks, remarkCallouts, remarkDetails } from "@/lib/prism/docs/markdownPlugins";
+import remarkMath from "remark-math";
+import rehypeKatex from "rehype-katex";
+import "katex/dist/katex.min.css";
+import { erDiagram, parseCreateTables, type SqlTable } from "@/lib/prism/docs/sqlTables";
 
 // Renders a repository Markdown document (a server component). Same defences as the pull request renderer (raw HTML shown as text, GitHub's
 // sanitize allow-list, safe links only, highlighted code) PLUS what a document needs:
@@ -36,7 +39,7 @@ function imageSrc(repoId: string, docPath: string, imagePath: string, ref: strin
   return `/api/prism/docs/image?${new URLSearchParams({ repositoryId: repoId, doc: docPath, path: imagePath, ...(ref ? { ref } : {}) }).toString()}`;
 }
 
-export type DocContext = { repoId: string; docPath: string; openable: ReadonlySet<string>; /** The branch being read; null is the default branch. */ ref?: string | null };
+export type DocContext = { repoId: string; docPath: string; openable: ReadonlySet<string>; /** "owner/name" of this repository, for #123, @user and commit links. */ repoFullName?: string; /** Pull request number -> PRISM id, for the ones PRISM has synchronised. */ prs?: Readonly<Record<number, number>>; /** The branch being read; null is the default branch. */ ref?: string | null };
 
 const CALLOUTS: Record<string, { label: string; icon: typeof Info; box: string; title: string }> = {
   note: { label: "Note", icon: Info, box: "border-sky-500 bg-sky-50", title: "text-sky-800" },
@@ -88,6 +91,7 @@ function docComponents(ctx: DocContext): Components {
   const slug = createSlugger();
   return {
     a: ({ href, children }) => {
+      if (href && /^\/prism\/pull-requests\/\d{1,9}$/.test(href)) return <a href={href} className="text-indigo-700 underline hover:text-indigo-900">{children}</a>; // a PRISM link made by the autolinker
       const t = resolveTarget(ctx.docPath, href);
       if (t.kind === "anchor") return <a href={`#${encodeURIComponent(t.fragment)}`} className="text-indigo-700 underline hover:text-indigo-900">{children}</a>;
       if (t.kind === "repo") {
@@ -135,10 +139,12 @@ function docComponents(ctx: DocContext): Components {
       if (code && /\blanguage-sql\b/.test(code.className ?? "")) {
         const sql = String(code.children ?? "");
         const tables = parseCreateTables(sql);
+        const er = erDiagram(tables);
         if (tables.length) {
           return (
             <figure className="my-4 space-y-3">
               <div className="flex flex-wrap gap-4">{tables.map((t, i) => <TableCard key={`${t.name}-${i}`} table={t} />)}</div>
+              {er && <MermaidDiagram source={er} />}
               <details className="text-xs text-slate-500"><summary className="cursor-pointer">Show SQL</summary><pre className="mt-2 overflow-x-auto rounded-lg border border-slate-200 bg-slate-50 p-3 font-mono text-[0.85em] text-slate-800">{sql}</pre></details>
             </figure>
           );
@@ -191,7 +197,10 @@ function docComponents(ctx: DocContext): Components {
 export default function DocMarkdown({ markdown, ctx }: { markdown: string; ctx: DocContext }) {
   return (
     <div className="text-[15px] leading-7 text-slate-800 break-words [&>*:first-child]:mt-0">
-      <ReactMarkdown remarkPlugins={[remarkGfm, remarkCallouts, remarkDetails]} rehypePlugins={[[rehypeSanitize, schema]]} components={docComponents(ctx)} urlTransform={(u) => u}>
+      <ReactMarkdown
+        remarkPlugins={[remarkGfm, [remarkMath, { singleDollarTextMath: false }], remarkCallouts, remarkDetails, ...(ctx.repoFullName ? [[remarkAutolinks, { repo: ctx.repoFullName, prs: ctx.prs ?? {} }] as [typeof remarkAutolinks, Parameters<typeof remarkAutolinks>[0]]] : [])]}
+        // Math is typeset AFTER sanitising: only the plain math markers survive the allow-list, and KaTeX's own output (which the allow-list would strip) is not user markup. `trust` stays off, so \href, \url and friends are refused.
+        rehypePlugins={[[rehypeSanitize, schema], [rehypeKatex, { throwOnError: false, trust: false, strict: "ignore", maxExpand: 1000, maxSize: 30 }]]} components={docComponents(ctx)} urlTransform={(u) => u}>
         {markdown}
       </ReactMarkdown>
     </div>

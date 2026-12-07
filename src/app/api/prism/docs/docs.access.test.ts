@@ -58,6 +58,7 @@ const ACCESS: Record<string, string[]> = { ghu_alice: ["1", "2", "9"], ghu_alice
 const revoked = new Set<string>();
 const log: string[] = [];
 let limited = false;
+let lastSearch = "";
 
 const j = (b: unknown, status = 200) => new Response(JSON.stringify(b), { status, headers: { "content-type": "application/json" } });
 const repoJson = (r: (typeof REPOS)[string]) => ({ id: r.id, full_name: r.full, default_branch: "main", private: true, archived: false });
@@ -68,6 +69,15 @@ vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
   if (limited) return new Response("{}", { status: 403, headers: { "retry-after": "30" } });
   if (!ACCESS[token] || revoked.has(token)) return j({ message: "Bad credentials" }, 401);
   const can = ACCESS[token];
+  if (u.pathname === "/search/code") {
+    lastSearch = u.searchParams.get("q") ?? "";
+    return j({ items: [
+      { path: "docs/guide.md", repository: { full_name: "allofresh/web" }, text_matches: [{ fragment: "read the  guide\nnow" }] },
+      { path: "src/main.ts", repository: { full_name: "allofresh/web" }, text_matches: [{ fragment: "code" }] },
+      { path: "elsewhere.md", repository: { full_name: "other/repo" }, text_matches: [{ fragment: "x" }] },
+      { path: "../x.md", repository: { full_name: "allofresh/web" } },
+    ] });
+  }
   let m = u.pathname.match(/^\/user\/installations\/777\/repositories$/);
   if (m) return j({ repositories: can.map((id) => repoJson(REPOS[id])) });
   m = u.pathname.match(/^\/repositories\/(\d+)(\/.*)?$/);
@@ -95,6 +105,7 @@ const routes: Record<string, () => Promise<Handlers>> = {
   image: () => import("./image/route") as Promise<Handlers>,
   branches: () => import("./branches/route") as Promise<Handlers>,
   file: () => import("./file/route") as Promise<Handlers>,
+  search: () => import("./search/route") as Promise<Handlers>,
 };
 const route = (name: string) => routes[name]();
 const call = async (name: string, qs: Record<string, string> = {}) => {
@@ -252,6 +263,31 @@ describe("other file kinds", () => {
   it("a person who cannot read the repository cannot fetch its files", async () => {
     as("bob");
     expect((await call("file", { repositoryId: "2", path: "a.png" })).status).toBe(404);
+  });
+});
+
+describe("search", () => {
+  it("finds Markdown in the repository through GitHub code search with the caller's token, and keeps only safe Markdown results of that repository", async () => {
+    as("alice");
+    const r = await call("search", { repositoryId: "1", q: "guide" });
+    expect(r.status).toBe(200);
+    expect(await r.json()).toMatchObject({ defaultBranch: "main", hits: [{ path: "docs/guide.md", fragments: ["read the guide now"] }] });
+    expect(lastSearch).toBe('"guide" repo:allofresh/web extension:md');
+  });
+  it("cannot be used to search anywhere else: quotes and qualifiers typed by the person stay inside one quoted phrase", async () => {
+    as("alice");
+    await call("search", { repositoryId: "1", q: 'x" repo:outsider/other "y' });
+    expect(lastSearch).toBe('"x repo:outsider/other y" repo:allofresh/web extension:md');
+    expect((await call("search", { repositoryId: "1", q: "a" })).status).toBe(400);
+    expect((await call("search", { repositoryId: "1" })).status).toBe(400);
+  });
+  it("a repository the person cannot read is a 404, and a signed-out request is refused without calling GitHub", async () => {
+    as("bob");
+    expect((await call("search", { repositoryId: "2", q: "payroll" })).status).toBe(404);
+    as(null);
+    log.length = 0;
+    expect([401, 403, 404]).toContain((await call("search", { repositoryId: "1", q: "guide" })).status);
+    expect(githubCalls()).toBe(0);
   });
 });
 
