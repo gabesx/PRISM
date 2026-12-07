@@ -11,9 +11,9 @@ export function NoAccessNotice({ homeDenied = false }: { homeDenied?: boolean })
       <div className="bg-white rounded-xl shadow-sm p-8">
         <h1 className="text-lg font-semibold text-slate-900">You don&apos;t have access to this page</h1>
         <p className="text-sm text-slate-500 mt-2">Your role doesn&apos;t include this page. Ask an administrator if you need it.</p>
-        {/* Team Performance itself may be closed for this role: do not send them back to the page that just refused them. */}
-        <Link href={homeDenied ? "/settings/account" : "/performance"} className="mt-4 inline-block text-sm font-medium text-indigo-700 hover:underline">
-          {homeDenied ? "Go to My account" : "Back to Team Performance"}
+        {/* PRISM itself may be closed for this role: do not send them back to the page that just refused them. */}
+        <Link href={homeDenied ? "/settings/account" : "/prism"} className="mt-4 inline-block text-sm font-medium text-indigo-700 hover:underline">
+          {homeDenied ? "Go to My account" : "Back to PRISM"}
         </Link>
       </div>
     </div>
@@ -36,15 +36,15 @@ export default function FeatureGate({
   children: React.ReactNode;
 }) {
   const pathname = usePathname();
-  if (denied.length > 0 && isPathHidden(pathname, denied)) return <NoAccessNotice homeDenied={denied.includes("team-performance")} />;
+  if (denied.length > 0 && isPathHidden(pathname, denied)) return <NoAccessNotice />;
   if (isAdmin || !isPathHidden(pathname, hidden)) return <>{children}</>;
   return (
     <div className="max-w-xl mx-auto px-4 py-16 text-center">
       <div className="bg-white rounded-xl shadow-sm p-8">
         <h1 className="text-lg font-semibold text-slate-900">This feature is turned off</h1>
         <p className="text-sm text-slate-500 mt-2">An administrator has hidden this page. Ask an admin if you still need it.</p>
-        <Link href="/performance" className="mt-4 inline-block text-sm font-medium text-indigo-700 hover:underline">
-          Back to Team Performance
+        <Link href="/prism" className="mt-4 inline-block text-sm font-medium text-indigo-700 hover:underline">
+          Back to PRISM
         </Link>
       </div>
     </div>

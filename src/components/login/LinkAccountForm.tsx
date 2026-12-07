@@ -34,7 +34,7 @@ export default function LinkAccountForm({ config, googleEmail }: { config: Publi
         setError(data.message ?? "That did not work. Please try again.");
         return;
       }
-      router.push(data.must_change_password ? "/settings/account" : "/performance");
+      router.push(data.must_change_password ? "/settings/account" : "/prism");
       router.refresh();
     } catch {
       setError("Network error. Please try again.");

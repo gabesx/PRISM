@@ -20,7 +20,7 @@ beforeEach(() => {
   setRole({ key: "manager", builtin: true, baseRole: "manager", pages: {} });
   setRole({ key: "supervisor", builtin: true, baseRole: "supervisor", pages: {} });
   setRole({ key: "user", builtin: true, baseRole: "user", pages: {} });
-  setRole({ key: "leads", builtin: false, baseRole: "manager", pages: { "data-health": true } });
+  setRole({ key: "leads", builtin: false, baseRole: "manager", pages: { activity: true } });
   setRole({ key: "guest", builtin: false, baseRole: "user", pages: { activity: true } });
 });
 
@@ -66,7 +66,7 @@ describe("applyRoleBase", () => {
     }
   });
   it("a built-in role gets a permission only from an explicit tick, and nothing else changes", async () => {
-    setRole({ key: "manager", builtin: true, baseRole: "manager", pages: { "user-access": true, dora: true } });
+    setRole({ key: "manager", builtin: true, baseRole: "manager", pages: { "user-access": true, activity: true } });
     const out = await applyRoleBase(user("manager"));
     expect(out.role).toBe("manager");
     expect(out.roleKey).toBeUndefined();

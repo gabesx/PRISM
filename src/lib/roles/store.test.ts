@@ -39,7 +39,7 @@ const seed = () => {
   for (const [key, label] of [["admin", "Admin"], ["manager", "Manager"], ["supervisor", "Supervisor"], ["user", "User"]]) db.roles.set(key, { key, label, baseRole: key, builtin: true, createdAt: now, updatedAt: now });
   db.roles.set("leads", { key: "leads", label: "Leads", baseRole: "manager", builtin: false, createdAt: now, updatedAt: now });
   db.roles.set("guest", { key: "guest", label: "Guest", baseRole: "user", builtin: false, createdAt: now, updatedAt: now });
-  db.pages.set("leads|dora", true); db.pages.set("guest|activity", true);
+  db.pages.set("leads|activity", true); db.pages.set("guest|activity", true);
   store.invalidateRoleCache();
 };
 beforeEach(seed);
@@ -83,10 +83,10 @@ describe("createRole", () => {
   });
   it("can copy another role's effective pages (a built-in with no rows copies every page)", async () => {
     const r = await store.createRole(admin(1), { label: "Copycat", baseRole: "manager", copyFrom: "manager" });
-    expect(r.pages.dora).toBe(true);
-    expect(r.pages["team-roster"]).toBe(true);
+    expect(r.pages.activity).toBe(true);
+    expect(r.pages.activity).toBe(true);
     const g = await store.createRole(admin(1), { label: "Copy Guest", baseRole: "user", copyFrom: "guest" });
-    expect(Object.keys(g.pages).sort()).toEqual(["activity", "team-performance"]); // a copy stores Team Performance explicitly, so a denial is carried over
+    expect(Object.keys(g.pages).sort()).toEqual(["activity"]);
   });
   it("rejects: admin base, built-in names, duplicates (case-insensitive), bad names, unknown copy source", async () => {
     expect((await fails(store.createRole(admin(1), { label: "X1", baseRole: "admin" })))?.status).toBe(422);
@@ -106,30 +106,30 @@ describe("createRole", () => {
 
 describe("updateRole", () => {
   it("never changes Admin", async () => {
-    expect((await fails(store.updateRole(admin(1), "admin", { pages: { dora: false } })))?.status).toBe(403);
+    expect((await fails(store.updateRole(admin(1), "admin", { pages: { activity: false } })))?.status).toBe(403);
     expect(db.audits).toEqual([]);
   });
   it("a built-in role: only its pages can change (name and base are fixed)", async () => {
     expect((await fails(store.updateRole(admin(1), "manager", { label: "Boss" })))?.status).toBe(422);
     expect((await fails(store.updateRole(admin(1), "manager", { baseRole: "user" })))?.status).toBe(422);
-    const r = await store.updateRole(admin(1), "manager", { pages: { risks: false } });
-    expect(r.pages.risks).toBe(false);
+    const r = await store.updateRole(admin(1), "manager", { pages: { activity: false } });
+    expect(r.pages.activity).toBe(false);
     expect(r.label).toBe("Manager");
   });
   it("a custom role: rename, re-base and page changes, audited with before and after", async () => {
-    const r = await store.updateRole(admin(9), "leads", { label: "Team Leads", baseRole: "supervisor", pages: { dora: false, risks: true } });
+    const r = await store.updateRole(admin(9), "leads", { label: "Team Leads", baseRole: "supervisor", pages: { activity: false, branding: true } });
     expect(r).toMatchObject({ label: "Team Leads", baseRole: "supervisor" });
-    expect(r.pages).toMatchObject({ dora: false, risks: true });
+    expect(r.pages).toMatchObject({ activity: false, branding: true });
     const a = db.audits.at(-1)!;
     expect(a).toMatchObject({ action: "role.updated", resourceId: "leads", userId: 9 });
-    expect(JSON.parse(a.beforeState as string)).toMatchObject({ label: "Leads", baseRole: "manager", pages: { dora: true } });
-    expect(JSON.parse(a.afterState as string)).toMatchObject({ label: "Team Leads", baseRole: "supervisor", pages: { dora: false, risks: true } });
+    expect(JSON.parse(a.beforeState as string)).toMatchObject({ label: "Leads", baseRole: "manager", pages: { activity: true } });
+    expect(JSON.parse(a.afterState as string)).toMatchObject({ label: "Team Leads", baseRole: "supervisor", pages: { activity: false, branding: true } });
   });
   it("rejects an admin base, a duplicate name, unknown or fixed pages, non-boolean values and a missing role", async () => {
     expect((await fails(store.updateRole(admin(1), "leads", { baseRole: "admin" })))?.status).toBe(422);
     expect((await fails(store.updateRole(admin(1), "leads", { label: "guest" })))?.status).toBe(409);
     expect((await fails(store.updateRole(admin(1), "leads", { pages: { nope: true } })))?.status).toBe(422);
-    expect((await fails(store.updateRole(admin(1), "leads", { pages: { dora: "yes" } })))?.status).toBe(422);
+    expect((await fails(store.updateRole(admin(1), "leads", { pages: { activity: "yes" } })))?.status).toBe(422);
     expect((await fails(store.updateRole(admin(1), "ghost", { pages: {} })))?.status).toBe(404);
     expect(db.audits).toEqual([]);
   });
@@ -157,13 +157,13 @@ describe("deleteRole", () => {
 describe("delegated actors (non-admin)", () => {
   const lead = (canTick: (id: string) => boolean = () => true) => ({ id: 9, unrestricted: false, roleKey: "leads", baseRole: "manager", canTick });
   it("cannot change or delete their own role", async () => {
-    expect((await fails(store.updateRole(lead(), "leads", { pages: { dora: false } })))?.status).toBe(403);
+    expect((await fails(store.updateRole(lead(), "leads", { pages: { activity: false } })))?.status).toBe(403);
     expect((await fails(store.deleteRole(lead(), "leads")))?.status).toBe(403);
   });
   it("cannot tick a page they do not hold, but can close one", async () => {
-    const mine = lead((id) => id === "dora");
+    const mine = lead((id) => id === "activity");
     expect((await fails(store.updateRole(mine, "guest", { pages: { "user-access": true } })))?.status).toBe(403);
-    expect(await fails(store.updateRole(mine, "guest", { pages: { dora: true, activity: false } }))).toBeNull();
+    expect(await fails(store.updateRole(mine, "guest", { pages: { activity: true, branding: false } }))).toBeNull();
   });
   it("cannot base a role above their own level", async () => {
     expect((await fails(store.createRole({ ...lead(), baseRole: "supervisor" }, { label: "Big", baseRole: "manager" })))?.status).toBe(403);

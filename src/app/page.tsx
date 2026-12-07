@@ -3,5 +3,5 @@ import { getCurrentUser } from "@/lib/auth";
 
 export default async function Home() {
   const user = await getCurrentUser();
-  redirect(user ? "/performance" : "/login");
+  redirect(user ? "/prism" : "/login");
 }

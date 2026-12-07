@@ -9,8 +9,8 @@ const role = (key: string, label: string, baseRole: BaseRole, builtin: boolean, 
   return { key, label, baseRole, builtin, userCount, pages, effective: Object.fromEntries(PAGE_CATALOG.map((p) => [p.id, pageAccessAllows(access, p.id)])) };
 };
 const payload = (): RolesPayload => ({
-  roles: [role("admin", "Admin", "admin", true), role("manager", "Manager", "manager", true, { dora: false }), role("supervisor", "Supervisor", "supervisor", true), role("user", "User", "user", true),
-    role("leads", "Leads", "manager", false, { dora: true, "data-health": true }, 2), role("guest", "Guest", "user", false, { activity: true }, 0)],
+  roles: [role("admin", "Admin", "admin", true), role("manager", "Manager", "manager", true, { activity: false }), role("supervisor", "Supervisor", "supervisor", true), role("user", "User", "user", true),
+    role("leads", "Leads", "manager", false, { activity: true, "branding": true }, 2), role("guest", "Guest", "user", false, { activity: true }, 0)],
   pages: PAGE_CATALOG,
   baseMenus: Object.fromEntries((["admin", "manager", "supervisor", "user"] as const).map((b) => [b, pageIdsInBaseMenu(b)])),
   customBases: CUSTOM_BASE_ROLES,
@@ -37,31 +37,16 @@ describe("cellFor: what each box shows and whether it can change", () => {
       expect(c.note, k).toContain("administer PRISM");
     }
   });
-  it("Team Performance can be ticked or unticked for every role other than Admin", () => {
-    for (const k of ["manager", "supervisor", "user", "leads", "guest"]) {
-      expect(cellFor(d, roleOf(d, k), "team-performance", false)).toMatchObject({ checked: false, editable: true, noEffect: false });
-      expect(cellFor(d, roleOf(d, k), "team-performance", true)).toMatchObject({ checked: true, editable: true });
-    }
-    expect(cellFor(d, roleOf(d, "admin"), "team-performance", false)).toMatchObject({ checked: true, editable: false });
-  });
   it("every other box is clickable, including administrator pages and pages the base role cannot open", () => {
     for (const k of ["manager", "supervisor", "user", "leads", "guest"]) {
       for (const p of PAGE_CATALOG) expect(cellFor(d, roleOf(d, k), p.id, true).editable, `${k}:${p.id}`).toBe(true);
     }
     expect(cellFor(d, roleOf(d, "guest"), "general", true)).toMatchObject({ checked: true, editable: true });
   });
-  it("a page the base role cannot open is clickable but marked as having no effect yet, with the reason", () => {
-    const c = cellFor(d, roleOf(d, "guest"), "dora", true); // guest is based on user: no Delivery
-    expect(c).toMatchObject({ checked: true, editable: true, noEffect: true });
-    expect(c.note).toMatch(/^No effect yet: the user base role cannot open this page/);
-    expect(cellFor(d, roleOf(d, "leads"), "roles-access", false)).toMatchObject({ editable: true, noEffect: false }); // a capability page: the tick itself grants Roles & Access
-    expect(cellFor(d, roleOf(d, "leads"), "sprint-analytics", true).noEffect).toBe(false); // a manager can: it takes effect
-    expect(cellFor(d, roleOf(d, "leads"), "sprint-analytics", true).note).toBeNull();
-  });
   it("otherwise the box is editable and shows the draft value", () => {
-    expect(cellFor(d, roleOf(d, "leads"), "dora", true)).toMatchObject({ checked: true, editable: true });
-    expect(cellFor(d, roleOf(d, "leads"), "dora", false)).toMatchObject({ checked: false, editable: true });
-    expect(cellFor(d, roleOf(d, "manager"), "dora", false)).toMatchObject({ checked: false, editable: true });
+    expect(cellFor(d, roleOf(d, "leads"), "activity", true)).toMatchObject({ checked: true, editable: true });
+    expect(cellFor(d, roleOf(d, "leads"), "activity", false)).toMatchObject({ checked: false, editable: true });
+    expect(cellFor(d, roleOf(d, "manager"), "activity", false)).toMatchObject({ checked: false, editable: true });
   });
 });
 
@@ -94,16 +79,16 @@ describe("RolesAccessManager markup", () => {
     expect(create).not.toContain("Copy Admin");
   });
   it("renders the matrix with a labelled checkbox per role and page, grouped by menu", () => {
-    for (const g of ["Performance", "Planning", "Delivery", "Quality", "PRISM", "Settings"]) expect(html).toContain(g);
-    expect(html).toContain('aria-label="Leads: DORA Metrics"');
+    for (const g of ["PRISM", "Settings"]) expect(html).toContain(g);
+    expect(html).toContain('aria-label="Leads: Activity log"');
     expect(html).toContain('aria-label="Guest: Activity log"');
     expect((html.match(/type="checkbox"/g) ?? []).length).toBe(6 * PAGE_CATALOG.length);
   });
-  it("reflects each role's stored access: Leads allowed DORA and Data Health, Guest only Activity log, Manager denied DORA", () => {
+  it("reflects each role's stored access: Leads allowed Activity log and Data Health, Guest only Activity log, Manager denied Activity log", () => {
     // the whole <input ...> tag that carries this label, whatever order React prints its attributes in
     const box = (aria: string) => (html.match(new RegExp(`<input[^>]*aria-label="${aria}"[^>]*>`)) ?? [""])[0];
-    expect(box("Leads: DORA Metrics")).toContain('checked=""');
-    expect(box("Manager: DORA Metrics")).not.toContain('checked=""');
+    expect(box("Leads: Activity log")).toContain('checked=""');
+    expect(box("Manager: Activity log")).not.toContain('checked=""');
     expect(box("Guest: Activity log")).toContain('checked=""');
     expect(box("Guest: Risks")).not.toContain('checked=""');
     expect(box("Admin: General")).toContain('checked=""');
@@ -114,13 +99,8 @@ describe("RolesAccessManager markup", () => {
     const disabled = tags.filter((t) => t.disabled).map((t) => t.label);
     expect(disabled.length).toBe(PAGE_CATALOG.length); // all of Admin's and nothing else
     for (const l of disabled) expect(l.startsWith("Admin:"), l).toBe(true);
-    expect(tags.find((t) => t.label === "Guest: DORA Metrics")?.disabled).toBe(false);
+    expect(tags.find((t) => t.label === "Guest: Activity log")?.disabled).toBe(false);
     expect(tags.find((t) => t.label === "Manager: General")?.disabled).toBe(false);
-  });
-  it("marks the boxes that have no effect yet with an amber dot and explains it", () => {
-    expect(html).toContain('aria-label="No effect yet"');
-    expect(html).toContain("amber dot");
-    expect(html).toContain("No effect yet: the user base role cannot open this page");
   });
   it("starts with nothing to save", () => {
     expect(html).toContain("No changes");

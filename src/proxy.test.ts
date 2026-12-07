@@ -87,7 +87,7 @@ describe("proxy — cookies that must not authenticate", () => {
   ])("%s → treated as signed out", async (_label, make) => {
     const cookie = await make();
     expect((await proxy(req("/api/performance", cookie))).status).toBe(401);
-    expect(redirectTo(await proxy(req("/performance", cookie)))?.pathname).toBe("/login");
+    expect(redirectTo(await proxy(req("/prism", cookie)))?.pathname).toBe("/login");
   });
 
   it("fails closed when SESSION_SECRET is not configured, even for a token that was valid", async () => {
@@ -100,19 +100,19 @@ describe("proxy — cookies that must not authenticate", () => {
 describe("proxy — signed in", () => {
   it("lets a valid session through to pages and APIs", async () => {
     const cookie = await token();
-    expect(passesThrough(await proxy(req("/performance", cookie)))).toBe(true);
+    expect(passesThrough(await proxy(req("/prism", cookie)))).toBe(true);
     expect(passesThrough(await proxy(req("/api/performance", cookie)))).toBe(true);
   });
 
   it("skips the login page for someone already signed in", async () => {
     const to = redirectTo(await proxy(req("/login", await token())));
-    expect(to?.pathname).toBe("/performance");
+    expect(to?.pathname).toBe("/prism");
   });
 
   it("does not bounce a stale session away from the login page when the app marked it expired (no redirect loop)", async () => {
     const cookie = await token();
     expect(passesThrough(await proxy(req("/login?session=expired", cookie)))).toBe(true);
-    expect(redirectTo(await proxy(req("/login?next=%2F", cookie)))?.pathname).toBe("/performance"); // an ordinary visit still skips it
+    expect(redirectTo(await proxy(req("/login?next=%2F", cookie)))?.pathname).toBe("/prism"); // an ordinary visit still skips it
   });
 
   it("a signed-in user still reaches the login API (to sign in as someone else)", async () => {
@@ -129,7 +129,7 @@ describe("proxy — signed in", () => {
 describe("proxy — forced password change (mcp flag in the signed token)", () => {
   it("sends every page except the account page to /settings/account", async () => {
     const cookie = await token({ mcp: true });
-    for (const path of ["/performance", "/settings", "/leaderboard", "/qa/rituals", "/qa/test-report-completion"]) {
+    for (const path of ["/prism", "/settings", "/leaderboard", "/qa/rituals", "/qa/test-report-completion"]) {
       expect(redirectTo(await proxy(req(path, cookie)))?.pathname, path).toBe("/settings/account");
     }
   });
@@ -152,14 +152,14 @@ describe("proxy — forced password change (mcp flag in the signed token)", () =
 
   it("a truthy-but-not-true flag does not count as a pending change, and is not a way around it", async () => {
     // Pins current behavior: only the boolean true triggers the forced change.
-    expect(passesThrough(await proxy(req("/performance", await token({ mcp: "true" }))))).toBe(true);
+    expect(passesThrough(await proxy(req("/prism", await token({ mcp: "true" }))))).toBe(true);
   });
 });
 
 describe("proxy matcher", () => {
   const matcher = new RegExp(`^${config.matcher[0]}$`);
   it("covers app pages and API routes", () => {
-    for (const path of ["/performance", "/api/performance", "/settings/users", "/api/cron/sync"]) {
+    for (const path of ["/prism", "/api/performance", "/settings/users", "/api/cron/sync"]) {
       expect(matcher.test(path), path).toBe(true);
     }
   });
@@ -187,7 +187,7 @@ describe("proxy — missing resources are 404s, not login redirects", () => {
   });
 
   it("still redirects a signed-out page request, and keeps API paths on 401 JSON", async () => {
-    expect(redirectTo(await proxy(req("/performance")))?.pathname).toBe("/login");
+    expect(redirectTo(await proxy(req("/prism")))?.pathname).toBe("/login");
     expect((await proxy(req("/api/x.js"))).status).toBe(401);
   });
 

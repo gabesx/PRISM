@@ -313,7 +313,7 @@ export default function AppHeader({
   canManagePrism,
   showNotifications,
   navGroups,
-  homeHref = "/performance",
+  homeHref = "/prism",
 }: {
   userName: string;
   role: string;

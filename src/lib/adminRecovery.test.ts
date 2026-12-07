@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { createPrismaMock } from "@/test/harness";
-import { testUser } from "@/lib/performance/test-fixtures";
+import { testUser } from "@/lib/test-fixtures";
 
 const db = createPrismaMock();
 vi.mock("@/lib/db", () => ({ prisma: db.prisma, syncDb: () => db.prisma }));

@@ -11,7 +11,7 @@ vi.mock("@/lib/roles/store", async (importOriginal) => {
   const maybeFail = () => { if (state.fail) throw state.fail; };
   return {
     ...real,
-    loadRolesFresh: async () => new Map([["admin", view("admin", { builtin: true, baseRole: "admin" })], ["manager", view("manager", { builtin: true, baseRole: "manager", pages: { dora: false } })], ["guest", view("guest", { pages: { activity: true } })]]),
+    loadRolesFresh: async () => new Map([["admin", view("admin", { builtin: true, baseRole: "admin" })], ["manager", view("manager", { builtin: true, baseRole: "manager", pages: { activity: false } })], ["guest", view("guest", { pages: { activity: true } })]]),
     countUsersByRole: async () => ({ admin: 2, guest: 1 }),
     createRole: async (actor: { id: number }, input: unknown) => { state.calls.push(`create:${actor.id}:${JSON.stringify(input)}`); maybeFail(); return view("ops", { label: "Ops", baseRole: "manager" }); },
     updateRole: async (actor: { id: number }, key: string, input: unknown) => { state.calls.push(`update:${actor.id}:${key}:${JSON.stringify(input)}`); maybeFail(); return view(key); },
@@ -46,15 +46,14 @@ describe("GET /api/settings/roles", () => {
     const guest = body.roles.find((r: { key: string }) => r.key === "guest");
     expect(guest).toMatchObject({ userCount: 1, pages: { activity: true }, builtin: false });
     expect(guest.effective.activity).toBe(true);
-    expect(guest.effective.dora).toBe(false); // custom role, no row
-    expect(guest.effective["team-performance"]).toBe(true); // open by default
+    expect(guest.effective.branding).toBe(false); // custom role, no row
     const manager = body.roles.find((r: { key: string }) => r.key === "manager");
-    expect(manager.effective.dora).toBe(false); // explicit deny
-    expect(manager.effective.risks).toBe(true); // built-in, no row
+    expect(manager.effective.activity).toBe(false); // explicit deny
+    expect(manager.effective["prism-home"]).toBe(false); // a capability page: open only on an explicit tick
     expect(body.roles.find((r: { key: string }) => r.key === "admin").effective["roles-access"]).toBe(true);
-    expect(body.pages.length).toBeGreaterThan(30);
+    expect(body.pages.length).toBeGreaterThan(5);
     expect(body.customBases).toEqual(["manager", "supervisor", "user"]);
-    expect(body.baseMenus.user).not.toContain("dora");
+    expect(body.baseMenus.user).not.toContain("user-access");
     expect(body.baseMenus.admin).toContain("roles-access");
   });
 });
@@ -83,15 +82,15 @@ describe("POST /api/settings/roles", () => {
 
 describe("PATCH and DELETE /api/settings/roles/[key]", () => {
   it("updates only label, baseRole and pages, as the acting admin", async () => {
-    const res = await one.PATCH(req("PATCH", { label: "Team Leads", pages: { dora: true } }), ctx("leads"));
+    const res = await one.PATCH(req("PATCH", { label: "Team Leads", pages: { activity: true } }), ctx("leads"));
     expect(res.status).toBe(200);
-    expect(state.calls).toContain('update:7:leads:{"label":"Team Leads","pages":{"dora":true}}');
+    expect(state.calls).toContain('update:7:leads:{"label":"Team Leads","pages":{"activity":true}}');
     expect((await one.PATCH(req("PATCH", { builtin: true }), ctx("leads"))).status).toBe(422);
     expect((await one.PATCH(req("PATCH", { key: "x" }), ctx("leads"))).status).toBe(422);
   });
   it("Admin cannot be changed, a built-in cannot be deleted and a role in use cannot be deleted (the store's refusals pass through)", async () => {
     state.fail = new RoleError(403, "The Admin role always has access to everything and cannot be changed.");
-    expect((await one.PATCH(req("PATCH", { pages: { dora: false } }), ctx("admin"))).status).toBe(403);
+    expect((await one.PATCH(req("PATCH", { pages: { activity: false } }), ctx("admin"))).status).toBe(403);
     state.fail = new RoleError(403, "A built-in role cannot be deleted.");
     expect((await one.DELETE(req("DELETE"), ctx("manager"))).status).toBe(403);
     state.fail = new RoleError(409, "2 accounts have this role (including deactivated accounts). Move them to another role first.");

@@ -23,7 +23,7 @@ describe("resolveDestination: the server decides where the browser goes afterwar
     ["the API directly", "/api/auth/logout"],
     ["the login page (a loop)", "/login"],
     ["the callback itself (a loop)", "/api/auth/google/callback"],
-    ["a different area", "/performance"],
+    ["a different area", "/prism"],
     ["the site root", "/"],
     ["a prefix look-alike", "/settingsx"],
     ["a path with a query (flags are the callback's to add)", "/settings?google_test=ok"],
@@ -55,8 +55,8 @@ describe("resolveDestination: the server decides where the browser goes afterwar
 
 describe("resolveDestination for signing in: back to the page that was asked for, query included", () => {
   it("keeps the query on a same-origin page", () => {
-    expect(resolveDestination("login", "/qa/test-report-completion?id=2")).toBe("/qa/test-report-completion?id=2");
-    expect(resolveDestination("login", "/qa/test-report-completion?id=2&squad=CSE&status=Draft")).toBe("/qa/test-report-completion?id=2&squad=CSE&status=Draft");
+    expect(resolveDestination("login", "/settings/roles?id=2")).toBe("/settings/roles?id=2");
+    expect(resolveDestination("login", "/settings/roles?id=2&squad=CSE&status=Draft")).toBe("/settings/roles?id=2&squad=CSE&status=Draft");
     expect(resolveDestination("login", "/performance/workload")).toBe("/performance/workload");
   });
 
@@ -66,12 +66,12 @@ describe("resolveDestination for signing in: back to the page that was asked for
     ["a backslash trick", "/\\evil.example?id=2"],
     ["the API", "/api/auth/logout?id=2"],
     ["the login page (a loop)", "/login?next=/x"],
-    ["a fragment", "/qa/test-report-completion?id=2#x"],
-    ["a control character in the query", "/qa/test-report-completion?id=2%0d%0aSet-Cookie:x=1"],
-    ["a null byte in the query", "/qa/test-report-completion?id=%00"],
-    ["something over the stored limit", `/qa/test-report-completion?q=${"a".repeat(200)}`],
+    ["a fragment", "/settings/roles?id=2#x"],
+    ["a control character in the query", "/settings/roles?id=2%0d%0aSet-Cookie:x=1"],
+    ["a null byte in the query", "/settings/roles?id=%00"],
+    ["something over the stored limit", `/settings/roles?q=${"a".repeat(200)}`],
   ])("refuses %s and goes to the default", (_n, requested) => {
-    expect(resolveDestination("login", requested)).toBe("/performance");
+    expect(resolveDestination("login", requested)).toBe("/prism");
   });
 
   it("does not let any other flow carry a query", () => {

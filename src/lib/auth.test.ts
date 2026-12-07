@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { SignJWT } from "jose";
 import { createCookieJar, createPrismaMock } from "@/test/harness";
-import { testUser } from "@/lib/performance/test-fixtures";
+import { testUser } from "@/lib/test-fixtures";
 
 process.env.SESSION_SECRET = "test-secret-please-ignore";
 

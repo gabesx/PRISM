@@ -1,5 +1,5 @@
 {
-  "name": "performance",
+  "name": "prism-project",
   "version": "0.1.0",
   "private": true,
   "engines": {
@@ -11,25 +11,12 @@
     "postinstall": "prisma generate",
     "start": "next start",
     "lint": "eslint",
-    "release:images": "tsx scripts/release/images.ts",
     "test": "vitest run",
     "test:watch": "vitest",
-    "test:browser": "vitest run src/components/bug-budget/bugBudget.browser.test.ts",
     "test:db": "vitest run --config vitest.db.config.ts",
     "db:migrate": "prisma migrate deploy",
-    "db:seed": "tsx prisma/seed.ts",
-    "db:clean-mock": "tsx prisma/clean-mock.ts",
-    "perf:backfill": "tsx scripts/performance/backfill.ts",
-    "perf:sync-statuses": "tsx scripts/performance/sync-statuses.ts",
-    "perf:audit": "tsx scripts/performance/audit.ts",
     "perf:encrypt-secrets": "tsx scripts/performance/encrypt-secrets.ts",
-    "perf:check-rollback-floor": "tsx scripts/performance/check-rollback-floor.ts",
-    "perf:flag-seeded-passwords": "tsx scripts/performance/flag-seeded-passwords.ts",
-    "perf:backfill-descriptions": "tsx scripts/performance/backfill-descriptions.ts",
-    "perf:backfill-workload-analysis": "tsx scripts/performance/backfill-workload-analysis.ts"
-  },
-  "prisma": {
-    "seed": "tsx prisma/seed.ts"
+    "perf:flag-seeded-passwords": "tsx scripts/performance/flag-seeded-passwords.ts"
   },
   "dependencies": {
     "@pdf-lib/fontkit": "1.1.1",

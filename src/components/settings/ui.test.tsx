@@ -24,7 +24,7 @@ describe("SettingsNav sidebar", () => {
   it("marks the current page (sidebar link + breadcrumb) and lists the grouped headings", () => {
     const html = nav("/settings/branding");
     expect(html.match(/aria-current="page"/g)).toHaveLength(2);
-    for (const h of ["Application", "Data &amp; Sources", "Security &amp; Access"]) expect(html).toContain(h);
+    for (const h of ["Application", "Security &amp; Access"]) expect(html).toContain(h);
   });
   it("does not mark General active on a sub-page", () => {
     const html = nav("/settings/roles");

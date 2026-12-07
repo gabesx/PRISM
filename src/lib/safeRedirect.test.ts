@@ -16,9 +16,9 @@ describe("safeRedirectPath", () => {
   });
 
   it("falls back when there is no next at all", () => {
-    expect(safeRedirectPath(null, ORIGIN)).toBe("/performance");
-    expect(safeRedirectPath("", ORIGIN)).toBe("/performance");
-    expect(safeRedirectPath(undefined, ORIGIN)).toBe("/performance");
+    expect(safeRedirectPath(null, ORIGIN)).toBe("/prism");
+    expect(safeRedirectPath("", ORIGIN)).toBe("/prism");
+    expect(safeRedirectPath(undefined, ORIGIN)).toBe("/prism");
   });
 
   // The original defect: startsWith("/") admits every one of these, and each
@@ -31,14 +31,14 @@ describe("safeRedirectPath", () => {
       "/\\\\evil.com",
       "//user:pass@evil.com",
     ]) {
-      expect(safeRedirectPath(evil, ORIGIN)).toBe("/performance");
+      expect(safeRedirectPath(evil, ORIGIN)).toBe("/prism");
     }
   });
 
   it("rejects absolute URLs to another origin", () => {
-    expect(safeRedirectPath("https://evil.com/performance", ORIGIN)).toBe("/performance");
-    expect(safeRedirectPath("http://performance.allofresh.id", ORIGIN)).toBe("/performance");
-    expect(safeRedirectPath("javascript:alert(1)", ORIGIN)).toBe("/performance");
+    expect(safeRedirectPath("https://evil.com/prism", ORIGIN)).toBe("/prism");
+    expect(safeRedirectPath("http://performance.allofresh.id", ORIGIN)).toBe("/prism");
+    expect(safeRedirectPath("javascript:alert(1)", ORIGIN)).toBe("/prism");
   });
 
   it("reduces a same-origin absolute URL to its path", () => {

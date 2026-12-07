@@ -10,7 +10,7 @@ import { safeRedirectPath } from "@/lib/safeRedirect";
 const AREAS: Record<FlowIntent, { prefix: string; fallback: string }> = {
   test: { prefix: "/settings", fallback: "/settings" },
   // The later steps' areas, so a flow created for them cannot be sent somewhere unrelated either.
-  login: { prefix: "/", fallback: "/performance" },
+  login: { prefix: "/", fallback: "/prism" },
   link: { prefix: "/settings/account", fallback: "/settings/account" },
   reauth: { prefix: "/settings/account", fallback: "/settings/account" },
 };

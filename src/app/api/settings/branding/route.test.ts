@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { NextRequest } from "next/server";
 import { createCookieJar, createPrismaMock } from "@/test/harness";
-import { testUser } from "@/lib/performance/test-fixtures";
+import { testUser } from "@/lib/test-fixtures";
 import { makeIco, makeJpeg, makePng } from "@/lib/branding/testImages";
 
 process.env.SESSION_SECRET = "test-secret-please-ignore";

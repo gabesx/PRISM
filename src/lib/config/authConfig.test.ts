@@ -11,7 +11,7 @@ vi.mock("@/lib/oidc/googleConfig", async (orig) => ({ ...(await orig<typeof impo
 const cfg = await import("./authConfig");
 const { SETTING_DEFAULTS, invalidateSettingsSnapshot } = await import("@/lib/settings");
 const { invalidateBrandAssetCache } = await import("@/lib/branding/cache");
-const { readableSettingKeys } = await import("@/app/api/settings/config/route");
+const { readableSettingKeys } = await import("@/lib/settingsKeys");
 
 type Row = { key: string; value: string };
 function store(rows: Record<string, unknown> = {}, extra: { assets?: unknown[]; terms?: unknown; privacy?: unknown } = {}) {

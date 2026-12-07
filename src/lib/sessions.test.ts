@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { SignJWT } from "jose";
 import { NextRequest } from "next/server";
 import { createCookieJar, createPrismaMock } from "@/test/harness";
-import { testUser } from "@/lib/performance/test-fixtures";
+import { testUser } from "@/lib/test-fixtures";
 
 process.env.SESSION_SECRET = "sessions-test-secret-not-used-anywhere-else-0123456789";
 

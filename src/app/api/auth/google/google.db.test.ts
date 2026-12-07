@@ -199,7 +199,7 @@ describe("provider configuration (administrator only, secret write-only)", () =>
     expect(events).toHaveLength(1);
     expect(JSON.stringify(events)).not.toContain(provider.clientSecret);
     expect(JSON.parse(events[0].details!)).toMatchObject({ client_secret_changed: true });
-    const { readableSettingKeys } = await import("@/app/api/settings/config/route");
+    const { readableSettingKeys } = await import("@/lib/settingsKeys");
     for (const key of ["auth.google.client_id", "auth.google.client_secret", "auth.allowed_domains", "auth.google.verified_at"]) expect(readableSettingKeys(true)).not.toContain(key);
   });
 });

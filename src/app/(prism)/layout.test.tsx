@@ -85,15 +85,6 @@ describe("PrismLayout", () => {
     flag.on = false;
     expect(find(await render(), "PrismNotice")[0].props.title).toContain("switched off");
   });
-  it("gives a person who can ALSO open the dashboard the full menu (so PRISM is not a dead end), and the dashboard as home", async () => {
-    as("admin", ["prism_access"], true);
-    const header = find(await render(), "AppHeader")[0];
-    expect(header.props.navGroups).toBeUndefined(); // AppHeader builds Performance, Planning, Delivery, Quality, PRISM and Settings itself
-    expect(header.props.homeHref).toBe("/performance");
-    expect(header.props.canAccessPrism).toBe(true);
-    expect(header.props.canManagePrism).toBe(true);
-    expect(header.props.selfJiraUserId).toBe(7);
-  });
   it("keeps the PRISM-only menu for a person who cannot open the dashboard, with no link to Settings pages they cannot open", async () => {
     as("user", ["prism_access"], false);
     const header = find(await render(), "AppHeader")[0];

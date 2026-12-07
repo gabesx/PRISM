@@ -52,12 +52,11 @@ export const DELEGATED_PERMISSIONS = ["manage_users", "manage_roles", "manage_se
  * Pages that are OPEN BY DEFAULT for every role, custom ones included (no row means allowed), and can still be closed with an explicit untick. Team Performance
  * is the landing page, so a role created without any row for it keeps it; unticking it is a deliberate act.
  */
-export const DEFAULT_OPEN_PAGES: ReadonlySet<string> = new Set(["team-performance"]);
+export const DEFAULT_OPEN_PAGES: ReadonlySet<string> = new Set<string>();
 
 // Pages that are not hide-able features (an administrator cannot hide them, a role can be denied them). General, Branding and Authentication are administrator
 // pages: capability-gated, so for a role without that capability the box has no effect, but it can be set like any other.
 const FIXED: CatalogPage[] = [
-  { id: "team-performance", label: "Team Performance", hint: "Throughput per person", group: "Performance", path: "/performance" },
   { id: "general", label: "General", hint: "Module configuration", group: "Settings", path: "/settings", adminOnly: true, grants: PAGE_GRANTS.general },
   { id: "branding", label: "Branding & Appearance", hint: "Name, logo, colours & login page", group: "Settings", path: "/settings/branding", adminOnly: true, grants: PAGE_GRANTS.branding },
   { id: "auth", label: "Authentication & SSO", hint: "Sign-in methods, Google & sessions", group: "Settings", path: "/settings/auth", adminOnly: true, grants: PAGE_GRANTS.auth },

@@ -9,7 +9,7 @@ beforeEach(() => { store.roles.clear(); store.fail = false; });
 
 describe("deniedPagesFor", () => {
   it("never restricts an admin", async () => {
-    store.roles.set("admin", { key: "admin", builtin: true, baseRole: "admin", pages: { dora: false } });
+    store.roles.set("admin", { key: "admin", builtin: true, baseRole: "admin", pages: { activity: false } });
     expect(await deniedPagesFor({ role: "admin" })).toEqual([]);
   });
   it("a built-in role with no rows is not restricted (nothing changes for it); explicit denials apply", async () => {
@@ -17,8 +17,8 @@ describe("deniedPagesFor", () => {
     const CAP = ["auth", "branding", "general", "roles-access", "user-access"];
     store.roles.set("manager", { key: "manager", builtin: true, baseRole: "manager", pages: {} });
     expect((await deniedPagesFor({ role: "manager" })).sort()).toEqual(CAP);
-    store.roles.set("manager", { key: "manager", builtin: true, baseRole: "manager", pages: { dora: false } });
-    expect((await deniedPagesFor({ role: "manager" })).sort()).toEqual([...CAP, "dora"].sort());
+    store.roles.set("manager", { key: "manager", builtin: true, baseRole: "manager", pages: { activity: false } });
+    expect((await deniedPagesFor({ role: "manager" })).sort()).toEqual([...CAP, "activity"].sort());
     store.roles.set("manager", { key: "manager", builtin: true, baseRole: "manager", pages: { "user-access": true } });
     expect(await deniedPagesFor({ role: "manager" })).not.toContain("user-access");
   });
@@ -26,8 +26,8 @@ describe("deniedPagesFor", () => {
     store.roles.set("guest", { key: "guest", builtin: false, baseRole: "user", pages: { activity: true } });
     const denied = await deniedPagesFor({ role: "user", roleKey: "guest" });
     expect(denied).not.toContain("activity");
-    expect(denied).toContain("dora");
-    expect(denied.length).toBe(PAGE_CATALOG.length - 2); // all but activity and the default-open Team Performance
+    expect(denied).toContain("branding");
+    expect(denied.length).toBe(PAGE_CATALOG.length - 1); // all but activity
   });
   it("if the roles cannot be read: built-ins stay unrestricted, a custom role is denied every page", async () => {
     store.fail = true;

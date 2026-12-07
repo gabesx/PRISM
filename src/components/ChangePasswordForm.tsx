@@ -35,7 +35,7 @@ export default function ChangePasswordForm({ forced = false }: { forced?: boolea
         // A forced change was blocking every other page. A full load (not a client navigation) drops the router's cached
         // redirects back to this page and picks up the fresh session cookie.
         // eslint-disable-next-line @next/next/no-location-assign-relative-destination -- a full load is the point here (see above)
-        if (forced) window.location.assign("/performance");
+        if (forced) window.location.assign("/prism");
       } else {
         setStatus({ ok: false, msg: data.message ?? "Failed to change password." });
       }

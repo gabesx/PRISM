@@ -11,7 +11,7 @@
  * already knows every way a string can name another host.
  */
 export function safeRedirectPath(raw: string | null | undefined, origin: string): string {
-  const fallback = "/performance";
+  const fallback = "/prism";
   if (!raw) return fallback;
   try {
     const url = new URL(raw, origin);

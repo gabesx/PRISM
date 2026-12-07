@@ -26,13 +26,8 @@ describe("matchActivityRoute", () => {
   });
 
   it("returns the registered pattern for a static page", () => {
-    expect(matchActivityRoute("/performance/workload")).toEqual({ route: "/performance/workload", targetJiraUserId: null });
-    expect(matchActivityRoute("/performance/workload-analysis/overview")?.route).toBe("/performance/workload-analysis/overview");
-  });
-
-  it("stores the pattern, not the id, and returns the id as the target", () => {
-    expect(matchActivityRoute("/performance/people/42")).toEqual({ route: "/performance/people/[id]", targetJiraUserId: 42 });
-    expect(matchActivityRoute("/users/7/performance")).toEqual({ route: "/users/[id]/performance", targetJiraUserId: 7 });
+    expect(matchActivityRoute("/settings/roles")).toEqual({ route: "/settings/roles", targetJiraUserId: null });
+    expect(matchActivityRoute("/prism/review-requests")?.route).toBe("/prism/review-requests");
   });
 
   it("records a PRISM pull request page by its pattern only: the number is a pull request, never a Jira user, and no pull request or repository identifier is stored", () => {

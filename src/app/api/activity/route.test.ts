@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { NextRequest } from "next/server";
 import { createCookieJar, createPrismaMock } from "@/test/harness";
-import { testUser } from "@/lib/performance/test-fixtures";
+import { testUser } from "@/lib/test-fixtures";
 import { resetRateLimitMemory } from "@/lib/rateLimit";
 
 process.env.SESSION_SECRET = "test-secret-please-ignore";
@@ -37,7 +37,7 @@ function request(payload: unknown, init: Init = {}) {
   });
 }
 
-const visit = (over: Record<string, unknown> = {}) => ({ path: "/performance", ageMs: 1000, durMs: 60_000, ...over });
+const visit = (over: Record<string, unknown> = {}) => ({ path: "/prism", ageMs: 1000, durMs: 60_000, ...over });
 const good = (over: Record<string, unknown> = {}) => ({ sid: SID, visits: [visit()], ...over });
 
 async function signIn(over: Parameters<typeof testUser>[0] = { id: 42, role: "manager" }) {
@@ -146,15 +146,15 @@ describe("POST /api/activity — setting", () => {
 
 describe("POST /api/activity — storing", () => {
   it("takes the user from the session and computes timestamps on the server", async () => {
-    const res = await POST(request(good({ visits: [visit({ path: "/performance/people/12", ageMs: 5000, durMs: 90_000 })] })));
+    const res = await POST(request(good({ visits: [visit({ path: "/prism/pull-requests/12", ageMs: 5000, durMs: 90_000 })] })));
     expect(await res.json()).toEqual({ success: true, stored: 1 });
     const { data } = stored()[0].args[0] as { data: Array<Record<string, unknown>> };
     expect(data).toEqual([
       {
         userId: 42,
         sessionId: SID,
-        route: "/performance/people/[id]",
-        targetJiraUserId: 12,
+        route: "/prism/pull-requests/[pr]",
+        targetJiraUserId: null,
         enteredAt: new Date(NOW.getTime() - 5000 - 90_000),
         durationMs: 90_000,
       },
@@ -170,11 +170,11 @@ describe("POST /api/activity — storing", () => {
 
   it("drops paths that are not registered routes (query strings included) and stores the rest", async () => {
     const res = await POST(
-      request(good({ visits: [visit({ path: "/performance?start_date=2026-01-01" }), visit({ path: "/nope" }), visit({ path: "/qa/rituals" })] }))
+      request(good({ visits: [visit({ path: "/prism?q=1" }), visit({ path: "/nope" }), visit({ path: "/settings/roles" })] }))
     );
     expect(await res.json()).toEqual({ success: true, stored: 1 });
     const { data } = stored()[0].args[0] as { data: Array<{ route: string }> };
-    expect(data.map((d) => d.route)).toEqual(["/qa/rituals"]);
+    expect(data.map((d) => d.route)).toEqual(["/settings/roles"]);
   });
 
   it("accepts a full batch of 20", async () => {
@@ -201,7 +201,7 @@ describe("POST /api/activity — validation", () => {
     ["no visits", good({ visits: [] })],
     ["more than 20 visits", good({ visits: Array.from({ length: 21 }, () => visit()) })],
     ["visits that is not an array", good({ visits: "x" })],
-    ["a visit that is not an object", good({ visits: ["/performance"] })],
+    ["a visit that is not an object", good({ visits: ["/prism"] })],
     ["a negative duration", good({ visits: [visit({ durMs: -1 })] })],
     ["a duration over 2 hours", good({ visits: [visit({ durMs: 7_200_001 })] })],
     ["a fractional duration", good({ visits: [visit({ durMs: 1.5 })] })],
@@ -218,7 +218,7 @@ describe("POST /api/activity — validation", () => {
   });
 
   it("413s a body over 4 KB, by declared length and by actual size", async () => {
-    const big = JSON.stringify(good({ visits: Array.from({ length: 20 }, () => visit({ path: "/performance" + " ".repeat(300) })) }));
+    const big = JSON.stringify(good({ visits: Array.from({ length: 20 }, () => visit({ path: "/prism" + " ".repeat(300) })) }));
     expect(big.length).toBeGreaterThan(4096);
     const declared = request(null, { body: "{}", headers: { "content-length": "999999" } });
     expect((await POST(declared)).status).toBe(413);

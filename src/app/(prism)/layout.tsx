@@ -11,7 +11,6 @@ import { buildPrismNav } from "@/lib/nav";
 import { hasCapability } from "@/lib/prism/access";
 import { prismEnabled } from "@/lib/prism/flags";
 import { deniedPagesFor } from "@/lib/roles/access";
-import { selfJiraUserIds } from "@/lib/performance/visibility";
 import { hiddenFeatureIds } from "@/lib/shellHidden";
 
 /**
@@ -30,19 +29,15 @@ export default async function PrismLayout({ children }: { children: React.ReactN
     return <PrismNotice title="PRISM is switched off" body="An administrator has not turned the GitHub integration on yet." />;
   }
 
-  const performanceAccess = hasPermission(user, "access_performance");
-  const [activityEnabled, hidden, brand, denied, selfIds] = await Promise.all([
+  const [activityEnabled, hidden, brand, denied] = await Promise.all([
     isActivityLogEnabled(),
     hiddenFeatureIds(),
     getShellBranding(),
     deniedPagesFor(user),
-    performanceAccess ? selfJiraUserIds(user) : Promise.resolve([] as number[]),
   ]);
   const requestedPath = (await headers()).get("x-pathname") ?? "";
   const blocked = denied.length > 0 && isPathHidden(requestedPath, denied);
-  // A person who can ALSO open the dashboard gets the full menu here (Performance, Planning, Delivery, Quality, PRISM, Settings), so PRISM is one more
-  // place in the same application, not a dead end. A PRISM-only person keeps the PRISM-only menu: they have nothing else to open.
-  const prismOnlyNav = performanceAccess ? undefined : buildPrismNav({ canOpenSettings: hasCapability(user, "prism_manage"), hidden: [...hidden, ...denied] });
+  const prismOnlyNav = buildPrismNav({ canOpenSettings: hasCapability(user, "prism_manage"), hidden: [...hidden, ...denied] });
 
   return (
     <div className="min-h-screen bg-slate-100 flex flex-col">
@@ -52,13 +47,12 @@ export default async function PrismLayout({ children }: { children: React.ReactN
         canManageUsers={hasPermission(user, "manage_users")}
         canManageRoles={hasPermission(user, "manage_roles")}
         canManageSettings={hasPermission(user, "manage_settings")}
-        selfJiraUserId={selfIds[0] ?? null}
         hiddenFeatures={[...new Set([...hidden, ...denied])]}
         canAccessPrism
         showNotifications
         canManagePrism={hasCapability(user, "prism_manage")}
         navGroups={prismOnlyNav}
-        homeHref={performanceAccess ? "/performance" : "/prism"}
+        homeHref="/prism"
         brand={{ name: brand.name, logoUrl: brand.logoUrl }}
       />
       <div className="flex-1">

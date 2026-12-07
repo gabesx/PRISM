@@ -70,7 +70,7 @@ export async function proxy(req: NextRequest) {
     // ...unless the app just said that cookie no longer matches an account (deleted, deactivated, password changed):
     // bouncing it to /performance would send it straight back here, forever.
     if (pathname === "/login" && authed && req.nextUrl.searchParams.get("session") !== "expired") {
-      return NextResponse.redirect(new URL("/performance", req.url));
+      return NextResponse.redirect(new URL("/prism", req.url));
     }
     return NextResponse.next();
   }
