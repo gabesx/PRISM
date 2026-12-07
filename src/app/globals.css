@@ -2,6 +2,14 @@
 
 /* Dark mode is the `dark` class on <html> (set before paint by the script in app/layout.tsx, toggled by ThemeToggle). */
 @custom-variant dark (&:where(.dark, .dark *));
+/* The sidebar is collapsed to an icon rail (large screens only): `data-sb="collapsed"` on <html>, set before paint and by SidebarToggle. */
+@custom-variant sb-collapsed {
+  @media (min-width: 1024px) {
+    html[data-sb="collapsed"] & {
+      @slot;
+    }
+  }
+}
 
 :root {
   --background: #f8fafc;
@@ -34,6 +42,11 @@ body {
   -moz-osx-font-smoothing: grayscale;
   text-rendering: optimizeLegibility;
 }
+
+/* Sidebar width: --sb-w is what the person dragged it to (set on <html>), 68px is the icon rail. */
+:root { --sb-eff: var(--sb-w, 260px); }
+html[data-sb="collapsed"] { --sb-eff: 68px; }
+body.col-resizing .sb-grid { transition: none; }
 
 body.col-resizing {
   cursor: col-resize;

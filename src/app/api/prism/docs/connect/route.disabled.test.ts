@@ -8,11 +8,11 @@ import { NextRequest } from "next/server";
 import { GET } from "./route";
 
 describe("GET /api/prism/docs/connect while linking is switched off", () => {
-  it("sends the person back to My account with a fixed code and never starts an authorization", async () => {
+  it("sends the person back to GitHub Docs with a fixed code and never starts an authorization", async () => {
     const res = await GET(new NextRequest("https://performance.example/api/prism/docs/connect?next=/prism/docs"));
     expect(res.status).toBe(307);
     const loc = new URL(res.headers.get("location") ?? "");
-    expect(loc.origin + loc.pathname).toBe("https://performance.example/settings");
+    expect(loc.origin + loc.pathname).toBe("https://performance.example/prism/docs");
     expect(loc.searchParams.get("connect_error")).toBe("disabled");
     expect(loc.host).not.toContain("github.com");
     expect(scope).not.toHaveBeenCalled();

@@ -18,8 +18,8 @@ export const metadata: Metadata = {
   icons: { icon: "/default-favicon.ico" },
 };
 
-// Runs before the first paint (see Next's "preventing flash before hydration"): the saved choice wins, otherwise the system preference.
-const THEME_SCRIPT = `try{var t=localStorage.getItem("prism-theme");if(t!=="light"&&t!=="dark")t=matchMedia("(prefers-color-scheme: dark)").matches?"dark":"light";document.documentElement.classList.toggle("dark",t==="dark")}catch(e){}`;
+// Runs before the first paint (see Next's "preventing flash before hydration"): the saved theme (otherwise the system preference) and the saved sidebar width/collapse.
+const THEME_SCRIPT = `try{var s=JSON.parse(localStorage.getItem("prism-sidebar")||"{}");if(typeof s.w==="number")document.documentElement.style.setProperty("--sb-w",Math.min(420,Math.max(200,s.w))+"px");if(s.c===true)document.documentElement.dataset.sb="collapsed"}catch(e){}try{var t=localStorage.getItem("prism-theme");if(t!=="light"&&t!=="dark")t=matchMedia("(prefers-color-scheme: dark)").matches?"dark":"light";document.documentElement.classList.toggle("dark",t==="dark")}catch(e){}`;
 
 export default function RootLayout({
   children,

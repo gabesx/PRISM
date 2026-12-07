@@ -5,7 +5,7 @@ import { prismGate } from "@/lib/prism/gate";
 import { errorCode } from "@/lib/prism/github/errors";
 import { buildCallbackUrl, requestOriginOf } from "@/lib/prism/docs/credentials";
 import { saveConnection } from "@/lib/prism/docs/connection";
-import { INTEGRATIONS_PATH, OAUTH_COOKIE, readOauthCookie } from "@/lib/prism/docs/oauthCookie";
+import { OAUTH_COOKIE, readOauthCookie, RETURN_PATH } from "@/lib/prism/docs/oauthCookie";
 import { docsLinkingEnabled } from "@/lib/prism/flags";
 import { docsScope } from "@/lib/prism/docs/service";
 import { exchangeCode, fetchGithubUser, revokeToken } from "@/lib/prism/docs/userAuth";
@@ -27,16 +27,16 @@ export async function GET(req: NextRequest) {
     res.headers.set("Cache-Control", "private, no-store");
     return res;
   };
-  if (!(await docsLinkingEnabled())) return done("/settings", "disabled");
+  if (!(await docsLinkingEnabled())) return done(RETURN_PATH, "disabled");
   const cookie = readOauthCookie(req.cookies.get(OAUTH_COOKIE)?.value);
   const q = req.nextUrl.searchParams;
   const state = q.get("state") ?? "";
   const code = q.get("code") ?? "";
-  if (!cookie || cookie.u !== gate.user.id || !state || !same(state, cookie.s)) return done(INTEGRATIONS_PATH, "state");
+  if (!cookie || cookie.u !== gate.user.id || !state || !same(state, cookie.s)) return done(RETURN_PATH, "state");
   if (q.get("error") || !code || code.length > 200) return done(cookie.n, "denied"); // the person cancelled, or GitHub refused
   const scope = await docsScope();
   const callback = buildCallbackUrl(requestOriginOf(req.headers)); // identical to the URL the authorization request used
-  if (!scope || !callback.ok) return done(INTEGRATIONS_PATH, "not_configured");
+  if (!scope || !callback.ok) return done(RETURN_PATH, "not_configured");
   try {
     const tokens = await exchangeCode(scope.cfg, code, callback.url, cookie.v);
     const gh = await fetchGithubUser(tokens.accessToken);
