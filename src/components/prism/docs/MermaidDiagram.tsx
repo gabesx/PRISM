@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useId, useState } from "react";
+import ZoomImage from "./ZoomImage";
 
 // A Mermaid block shown as a picture. The diagram text comes from a (possibly private) repository, so it is treated as untrusted: Mermaid runs in
 // its strictest mode (no click handlers, no HTML labels), and the SVG it returns is shown through an <img> data URL, where scripts never run.
@@ -50,8 +51,7 @@ export default function MermaidDiagram({ source }: { source: string }) {
       ) : "error" in shot ? (
         <p role="alert" className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900">This diagram could not be drawn ({shot.error}). Its source is shown below.</p>
       ) : (
-        // eslint-disable-next-line @next/next/no-img-element -- a generated data URL: nothing for the image optimizer to fetch
-        <img src={shot.src} alt="Diagram" style={{ width: shot.width, maxWidth: "100%", height: "auto" }} className="rounded-lg border border-slate-200 bg-white p-2" />
+        <ZoomImage src={shot.src} alt="Diagram" style={{ width: shot.width, maxWidth: "100%", height: "auto" }} className="rounded-lg border border-slate-200 bg-white p-2" />
       )}
       <details open={Boolean(shot && "error" in shot)} className="text-xs text-slate-500">
         <summary className="cursor-pointer">Show source</summary>

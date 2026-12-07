@@ -1,12 +1,16 @@
 import hljs from "highlight.js/lib/common";
 import { isValidElement, type ReactNode } from "react";
+import { Info, Lightbulb, MessageSquareWarning, OctagonAlert, TriangleAlert } from "lucide-react";
 import ReactMarkdown, { type Components } from "react-markdown";
 import rehypeSanitize, { defaultSchema } from "rehype-sanitize";
 import remarkGfm from "remark-gfm";
 import { imageNote, safeLink } from "@/lib/prism/markdownSafety";
-import { imageContentType, isMarkdownPath, resolveTarget } from "@/lib/prism/docs/paths";
+import { imageContentType, resolveTarget } from "@/lib/prism/docs/paths";
 import { createSlugger } from "@/lib/prism/docs/slug";
 import MermaidDiagram from "./MermaidDiagram";
+import CopyButton from "./CopyButton";
+import ZoomImage from "./ZoomImage";
+import { remarkCallouts, remarkDetails } from "@/lib/prism/docs/markdownPlugins";
 import { parseCreateTables, type SqlTable } from "@/lib/prism/docs/sqlTables";
 
 // Renders a repository Markdown document (a server component). Same defences as the pull request renderer (raw HTML shown as text, GitHub's
@@ -19,7 +23,7 @@ import { parseCreateTables, type SqlTable } from "@/lib/prism/docs/sqlTables";
 
 const schema = {
   ...defaultSchema,
-  attributes: { ...defaultSchema.attributes, code: [...(defaultSchema.attributes?.code ?? []), ["className", /^language-[\w+#.-]{1,30}$/]] },
+  attributes: { ...defaultSchema.attributes, blockquote: [...(defaultSchema.attributes?.blockquote ?? []), "dataCallout"], details: [...(defaultSchema.attributes?.details ?? []), "open"], code: [...(defaultSchema.attributes?.code ?? []), ["className", /^language-[\w+#.-]{1,30}$/]] },
 };
 
 type HastNode = { type?: string; value?: string; children?: HastNode[] };
@@ -33,6 +37,14 @@ function imageSrc(repoId: string, docPath: string, imagePath: string, ref: strin
 }
 
 export type DocContext = { repoId: string; docPath: string; openable: ReadonlySet<string>; /** The branch being read; null is the default branch. */ ref?: string | null };
+
+const CALLOUTS: Record<string, { label: string; icon: typeof Info; box: string; title: string }> = {
+  note: { label: "Note", icon: Info, box: "border-sky-500 bg-sky-50", title: "text-sky-800" },
+  tip: { label: "Tip", icon: Lightbulb, box: "border-emerald-500 bg-emerald-50", title: "text-emerald-800" },
+  important: { label: "Important", icon: MessageSquareWarning, box: "border-violet-500 bg-violet-50", title: "text-violet-800" },
+  warning: { label: "Warning", icon: TriangleAlert, box: "border-amber-500 bg-amber-50", title: "text-amber-800" },
+  caution: { label: "Caution", icon: OctagonAlert, box: "border-red-500 bg-red-50", title: "text-red-800" },
+};
 
 const KEY_STYLE = { PK: "bg-amber-400/20 text-amber-200", FK: "bg-sky-400/20 text-sky-200", UK: "bg-violet-400/20 text-violet-200" } as const;
 
@@ -79,7 +91,7 @@ function docComponents(ctx: DocContext): Components {
       const t = resolveTarget(ctx.docPath, href);
       if (t.kind === "anchor") return <a href={`#${encodeURIComponent(t.fragment)}`} className="text-indigo-700 underline hover:text-indigo-900">{children}</a>;
       if (t.kind === "repo") {
-        return isMarkdownPath(t.path) && ctx.openable.has(t.path) ? (
+        return ctx.openable.has(t.path) ? (
           <a href={docHref(ctx.repoId, t.path, t.fragment, ctx.ref ?? null)} className="text-indigo-700 underline hover:text-indigo-900">{children}</a>
         ) : (
           <span>{children}</span>
@@ -95,8 +107,7 @@ function docComponents(ctx: DocContext): Components {
     img: ({ src, alt }) => {
       const t = resolveTarget(ctx.docPath, typeof src === "string" ? src : null);
       if (t.kind === "repo" && imageContentType(t.path)) {
-        // eslint-disable-next-line @next/next/no-img-element -- a same-origin, authenticated, private response: the image optimizer must not cache or proxy it
-        return <img src={imageSrc(ctx.repoId, ctx.docPath, t.path, ctx.ref ?? null)} alt={alt ?? ""} loading="lazy" className="my-3 h-auto max-w-full rounded border border-slate-200" />;
+        return <ZoomImage src={imageSrc(ctx.repoId, ctx.docPath, t.path, ctx.ref ?? null)} alt={alt ?? ""} className="my-3 h-auto max-w-full rounded border border-slate-200" />;
       }
       const safe = t.kind === "external" ? safeLink(t.href) : null;
       return (
@@ -133,8 +144,16 @@ function docComponents(ctx: DocContext): Components {
           );
         }
       }
-      return <pre className="my-4 overflow-x-auto rounded-lg border border-slate-200 bg-slate-50 p-3">{children}</pre>;
+      const raw = code ? String(code.children ?? "").replace(/\n$/, "") : "";
+      return (
+        <div className="group/code relative my-4">
+          <pre className="overflow-x-auto rounded-lg border border-slate-200 bg-slate-50 p-3">{children}</pre>
+          {raw && <CopyButton text={raw} />}
+        </div>
+      );
     },
+    summary: ({ children }) => <summary className="cursor-pointer select-none font-medium text-slate-800 hover:text-slate-900">{children}</summary>,
+    details: ({ children }) => <details className="my-3 rounded-lg border border-slate-200 bg-slate-50/60 px-4 py-2 [&[open]>summary]:mb-2 [&[open]>summary]:border-b [&[open]>summary]:border-slate-200 [&[open]>summary]:pb-2">{children}</details>,
     table: ({ children }) => (
       <div className="my-4 overflow-x-auto">
         <table className="min-w-full border-collapse text-[0.95em]">{children}</table>
@@ -153,7 +172,18 @@ function docComponents(ctx: DocContext): Components {
     ol: ({ children }) => <ol className="my-3 list-decimal pl-6">{children}</ol>,
     li: ({ children }) => <li className="my-1">{children}</li>,
     input: ({ type, checked }) => (type === "checkbox" ? <input type="checkbox" checked={!!checked} disabled readOnly aria-label={checked ? "Done" : "Not done"} className="mr-2 align-middle" /> : null),
-    blockquote: ({ children }) => <blockquote className="my-3 border-l-4 border-slate-300 pl-4 text-slate-600">{children}</blockquote>,
+    blockquote: ({ node, children }) => {
+      const kind = String((node?.properties as { dataCallout?: unknown } | undefined)?.dataCallout ?? "");
+      const style = CALLOUTS[kind];
+      if (!style) return <blockquote className="my-3 border-l-4 border-slate-300 pl-4 text-slate-600">{children}</blockquote>;
+      const Icon = style.icon;
+      return (
+        <aside role="note" aria-label={style.label} className={`my-4 rounded-lg border-l-4 px-4 py-2.5 ${style.box}`}>
+          <p className={`mb-1 flex items-center gap-1.5 text-sm font-semibold ${style.title}`}><Icon size={16} aria-hidden="true" />{style.label}</p>
+          <div className="text-slate-800 [&>*:first-child]:mt-0 [&>*:last-child]:mb-0">{children}</div>
+        </aside>
+      );
+    },
     hr: () => <hr className="my-6 border-slate-200" />,
   };
 }
@@ -161,7 +191,7 @@ function docComponents(ctx: DocContext): Components {
 export default function DocMarkdown({ markdown, ctx }: { markdown: string; ctx: DocContext }) {
   return (
     <div className="text-[15px] leading-7 text-slate-800 break-words [&>*:first-child]:mt-0">
-      <ReactMarkdown remarkPlugins={[remarkGfm]} rehypePlugins={[[rehypeSanitize, schema]]} components={docComponents(ctx)} urlTransform={(u) => u}>
+      <ReactMarkdown remarkPlugins={[remarkGfm, remarkCallouts, remarkDetails]} rehypePlugins={[[rehypeSanitize, schema]]} components={docComponents(ctx)} urlTransform={(u) => u}>
         {markdown}
       </ReactMarkdown>
     </div>

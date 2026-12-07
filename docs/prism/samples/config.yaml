@@ -1,0 +1,7 @@
+app:
+  name: prism
+  features:
+    - docs
+    - sync
+sync:
+  intervalMinutes: 60

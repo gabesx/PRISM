@@ -4,7 +4,7 @@ import { docsInstallation } from "./installation";
 import { markNeedsReconnect, markOk, userToken } from "./connection";
 import { getRawFile, getRepository, isSafeRef, listBranches, getTextFile, getTree, MAX_IMAGE_BYTES, type DocsRepository, type Deps, type RepoTree } from "./github";
 import { embeddedImagePaths } from "./references";
-import { imageContentType, isMarkdownPath, safeRepoPath } from "./paths";
+import { fileKind, imageContentType, safeRepoPath, type FileKind } from "./paths";
 
 // The one door GitHub Docs uses for every read: who is asking (their own token), which organisation and installation are allowed (server-side
 // configuration), and how a GitHub failure is shown. Every route and the page go through `withDocs`, so no read can skip a check.
@@ -95,19 +95,31 @@ export async function readBranches(c: DocsCtx, repoId: string, deps: Deps = {}):
   return { repository, branches: [repository.defaultBranch, ...rest], complete };
 }
 
-export type DocsInputError = "bad_path" | "not_markdown" | "not_image";
+export type DocsInputError = "bad_path" | "unsupported" | "not_image";
 
-/** Markdown only, enforced here for every caller (route and page): anything else is refused before GitHub is asked. */
-export function checkDocPath(path: unknown): { ok: true; path: string } | { ok: false; error: DocsInputError } {
+/** Only the file kinds GitHub Docs knows how to show, enforced here for every caller (route and page): anything else is refused before GitHub is asked. */
+export function checkDocPath(path: unknown): { ok: true; path: string; kind: FileKind } | { ok: false; error: DocsInputError } {
   const p = safeRepoPath(path);
   if (!p) return { ok: false, error: "bad_path" };
-  return isMarkdownPath(p) ? { ok: true, path: p } : { ok: false, error: "not_markdown" };
+  const kind = fileKind(p);
+  return kind ? { ok: true, path: p, kind } : { ok: false, error: "unsupported" };
 }
 
 export async function readDocument(c: DocsCtx, repoId: string, path: string, ref?: string | null, deps: Deps = {}): Promise<{ repository: DocsRepository; branch: string; markdown: string }> {
   const repository = await repositoryFor(c, repoId, deps);
   const branch = branchOf(repository, ref);
   return { repository, branch, markdown: await getTextFile(c.token, repository.id, path, branch, deps) };
+}
+
+/** A picture or PDF opened from the file list, as bytes. Only those kinds: text is read through readDocument. */
+export async function readBinaryFile(c: DocsCtx, repoId: string, path: string, ref: string | null | undefined, maxBytes: number, deps: Deps = {}): Promise<{ bytes: Buffer; contentType: string; kind: "image" | "pdf" } | null> {
+  const kind = fileKind(path);
+  if (kind !== "image" && kind !== "pdf") return null;
+  const repository = await repositoryFor(c, repoId, deps);
+  const branch = branchOf(repository, ref);
+  const contentType = kind === "pdf" ? "application/pdf" : imageContentType(path);
+  if (!contentType) return null;
+  return { bytes: await getRawFile(c.token, repository.id, path, branch, maxBytes, deps), contentType, kind };
 }
 
 /** An image is served only when the (authorised) document at `docPath` actually embeds it. */

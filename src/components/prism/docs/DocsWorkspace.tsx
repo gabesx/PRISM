@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
-import { Link2, Check, Maximize2, Minimize2, Minus, PanelLeft, PanelRight, Plus, RotateCcw } from "lucide-react";
+import { ExternalLink, Link2, Check, Maximize2, Minimize2, Minus, PanelLeft, PanelRight, Plus, RotateCcw } from "lucide-react";
 
 // The reading workspace: a file browser (left), the document (centre) and "On this page" (right). The left and right panes can be hidden, the
 // document can be zoomed (only the document, never the page or the browser's own zoom) and widened. Everything the server decided (which files
@@ -56,12 +56,14 @@ export type DocsWorkspaceProps = {
   account: ReactNode;
   crumbs: { repo: string; segments: string[]; branch: string | null } | null;
   hasDoc: boolean;
+  /** The open file on github.com, or null. */
+  githubUrl?: string | null;
   children: ReactNode;
 };
 
 const iconBtn = "inline-flex items-center gap-1.5 rounded-md px-2 py-1 text-xs font-medium transition focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500";
 
-export default function DocsWorkspace({ files, account, crumbs, hasDoc, children }: DocsWorkspaceProps) {
+export default function DocsWorkspace({ files, account, crumbs, hasDoc, githubUrl = null, children }: DocsWorkspaceProps) {
   const [left, setLeft] = useState(true);
   const [right, setRight] = useState(true);
   const [wide, setWide] = useState(false);
@@ -150,6 +152,11 @@ export default function DocsWorkspace({ files, account, crumbs, hasDoc, children
                   {copied ? <Check size={14} aria-hidden="true" /> : <Link2 size={14} aria-hidden="true" />}
                   <span className="hidden sm:inline">{copied ? "Copied" : "Copy deep link"}</span>
                 </button>
+                {githubUrl && (
+                  <a href={githubUrl} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs font-medium text-slate-600 hover:bg-slate-100 hover:text-slate-900 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500">
+                    <ExternalLink size={14} aria-hidden="true" /><span className="hidden sm:inline">Open on GitHub</span>
+                  </a>
+                )}
                 <div role="group" aria-label="Zoom" className="inline-flex items-center overflow-hidden rounded-lg border border-slate-200 bg-white">
                   <button type="button" onClick={() => setZoom((z) => Math.max(MIN, z - STEP))} disabled={zoom <= MIN} aria-label="Zoom out" title="Zoom out" className="px-2 py-1.5 text-slate-600 hover:bg-slate-50 disabled:opacity-40 focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-indigo-500"><Minus size={14} aria-hidden="true" /></button>
                   <output aria-live="polite" aria-label="Zoom level" className="min-w-[3.5rem] border-x border-slate-200 bg-slate-50/70 px-2 py-1 text-center font-mono text-[11px] font-medium text-slate-700">{zoom}%</output>
