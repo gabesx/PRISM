@@ -21,8 +21,8 @@ catalogue**, otherwise anyone can send the header. Every identified person can u
 
 ## Settings
 
-- `/settings/prism` — switch PRISM on, pick the GitHub account, enable sync, and set the GitHub Docs OAuth client.
-- `/settings/account` — link your own GitHub account.
+`/settings` is the one settings page: link your own GitHub account, set the GitHub Docs OAuth client, then switch PRISM on,
+pick the GitHub account, enable sync and onboard repositories.
 
 The GitHub App id, private key and webhook secret are environment variables (see `.env.example`).
 

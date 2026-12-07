@@ -74,8 +74,8 @@ describe("revoking", () => {
 describe("the state cookie and the return address", () => {
   it("lands only on My account > Integrations or a GitHub Docs page of ours", () => {
     expect(safeNext("/prism/docs/42/docs/guide.md")).toBe("/prism/docs/42/docs/guide.md");
-    expect(safeNext("/settings/account?tab=integrations")).toBe("/settings/account?tab=integrations");
-    for (const bad of ["https://evil.example", "//evil.example", "/prism", "/prism/docs/../../settings", "/prism/docs//x", "/settings/account?tab=integrations&x=1", "/settings/account", "javascript:alert(1)", null, ""]) expect(safeNext(bad as never), String(bad)).toBe("/settings/account?tab=integrations");
+    expect(safeNext("/settings?tab=integrations")).toBe("/settings?tab=integrations");
+    for (const bad of ["https://evil.example", "//evil.example", "/prism", "/prism/docs/../../settings", "/prism/docs//x", "/settings?tab=integrations&x=1", "/settings", "javascript:alert(1)", null, ""]) expect(safeNext(bad as never), String(bad)).toBe("/settings?tab=integrations");
   });
   it("a tampered or malformed cookie reads as nothing", () => {
     const good = Buffer.from(JSON.stringify({ s: "a", v: "b", u: 1, n: "/prism/docs" })).toString("base64url");

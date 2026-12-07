@@ -1,8 +1,8 @@
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "vitest";
 
-const { SettingsCheckboxCard, SettingsSaveBar, SettingsTabs } = await import("./ui");
+const { SettingsCheckboxCard, SettingsSaveBar, SettingsTabs } = await import("./SettingsUi");
 
 describe("SettingsTabs", () => {
   it("uses tab semantics with a roving tabindex", () => {

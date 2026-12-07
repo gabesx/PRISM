@@ -1,4 +1,4 @@
-import type { GithubClient } from "@/lib/delivery/ingest/githubClient";
+import type { GithubClient } from "@/lib/prism/github/httpClient";
 import { SYNC_REQUEST_BUDGET } from "../constants";
 import { client, guard, type ClientDeps } from "./client";
 import { PrismGithubError } from "./errors";

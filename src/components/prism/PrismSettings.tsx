@@ -4,7 +4,7 @@ import { useCallback, useEffect, useState } from "react";
 import type { HealthSnapshot } from "@/lib/prism/installations";
 import type { RepositoryListItem } from "@/lib/prism/repositories";
 
-// Settings > PRISM Integration (Phase A, read-only). Everything here talks to /api/prism/*; the browser never sees a GitHub credential, and
+// Settings (Phase A, read-only). Everything here talks to /api/prism/*; the browser never sees a GitHub credential, and
 // repositories and people are always named by internal id.
 
 type Api<T> = { success: boolean; message?: string } & T;
@@ -71,8 +71,6 @@ export default function PrismSettings({ initialHealth }: { initialHealth: Health
     await refresh();
     setBusy(false);
   }
-
-  const onboarded = repos.filter((r) => r.status === "onboarded");
 
   return (
     <div className="space-y-6">

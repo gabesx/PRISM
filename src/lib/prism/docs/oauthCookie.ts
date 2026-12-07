@@ -1,8 +1,8 @@
 
 export const OAUTH_COOKIE = "prism_docs_oauth";
 
-/** The one place a person links their GitHub account: My account > Integrations. */
-export const INTEGRATIONS_PATH = "/settings/account?tab=integrations";
+/** The one place a person links their GitHub account: Settings. */
+export const INTEGRATIONS_PATH = "/settings?tab=integrations";
 
 /** Where to land after connecting: that tab or a GitHub Docs page of ours, never an arbitrary address. */
 export function safeNext(v: string | null): string {

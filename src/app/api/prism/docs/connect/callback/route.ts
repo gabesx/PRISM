@@ -27,7 +27,7 @@ export async function GET(req: NextRequest) {
     res.headers.set("Cache-Control", "private, no-store");
     return res;
   };
-  if (!(await docsLinkingEnabled())) return done("/settings/account", "disabled");
+  if (!(await docsLinkingEnabled())) return done("/settings", "disabled");
   const cookie = readOauthCookie(req.cookies.get(OAUTH_COOKIE)?.value);
   const q = req.nextUrl.searchParams;
   const state = q.get("state") ?? "";

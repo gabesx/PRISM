@@ -13,7 +13,7 @@ import { INTEGRATIONS_PATH, OAUTH_COOKIE, safeNext } from "@/lib/prism/docs/oaut
 export async function GET(req: NextRequest) {
   const gate = await prismGate("prism_access");
   if (!gate.ok) return gate.response;
-  if (!(await docsLinkingEnabled())) return NextResponse.redirect(new URL("/settings/account?connect_error=disabled", req.url)); // switched off: no new links
+  if (!(await docsLinkingEnabled())) return NextResponse.redirect(new URL("/settings?connect_error=disabled", req.url)); // switched off: no new links
   const scope = await docsScope(); // saved credentials + the trusted organisation's installation, or null
   const callback = buildCallbackUrl(requestOriginOf(req.headers)); // the same builder the admin status and the code exchange use
   if (!scope || !callback.ok) return NextResponse.redirect(new URL(`${INTEGRATIONS_PATH}&connect_error=not_configured`, req.url));

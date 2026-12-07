@@ -6,7 +6,7 @@ import { decryptSecret, encryptSecret } from "@/lib/secretBox";
 // SECRET_SETTING_KEYS are encrypted at rest (see secretBox.ts); ops flags
 // remain env-only.
 export const SETTING_DEFAULTS: Record<string, unknown> = {
-  // PRISM (GitHub integration). OFF until switched on in Settings > PRISM Integration: while off, pages say so, APIs and the webhook answer 404 and
+  // PRISM (GitHub integration). OFF until switched on in Settings: while off, pages say so, APIs and the webhook answer 404 and
   // nothing is fetched. The account is the one GitHub organisation/user whose App installation is trusted. The App id, key and webhook secret are env-only.
   "prism.enabled": false,
   "prism.github.account_login": "",

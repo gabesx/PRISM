@@ -12,7 +12,7 @@ describe("GET /api/prism/docs/connect while linking is switched off", () => {
     const res = await GET(new NextRequest("https://performance.example/api/prism/docs/connect?next=/prism/docs"));
     expect(res.status).toBe(307);
     const loc = new URL(res.headers.get("location") ?? "");
-    expect(loc.origin + loc.pathname).toBe("https://performance.example/settings/account");
+    expect(loc.origin + loc.pathname).toBe("https://performance.example/settings");
     expect(loc.searchParams.get("connect_error")).toBe("disabled");
     expect(loc.host).not.toContain("github.com");
     expect(scope).not.toHaveBeenCalled();

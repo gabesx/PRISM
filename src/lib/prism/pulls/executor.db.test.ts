@@ -20,9 +20,9 @@ const existing = (await prisma.prismInstallation.count()) + (await prisma.prismR
 if (existing > 0) throw new Error("Refusing to run: this database already holds PRISM data and the tests empty the prism_* tables. Use a fresh throwaway database.");
 
 const tag = randomBytes(3).toString("hex");
-let A: number, B: number;
-let me: { id: number; email: string }, qya: { id: number; name: string; email: string }, outsider: { id: number; email: string }, ghost: { id: number };
-let pr1: number, pr2: number, prB: number; // pr1: authored by alice (me on GitHub), pr2: authored by bob, prB: in the repository nobody here is granted
+let A: number;
+let me: { id: number; email: string }, qya: { id: number; name: string; email: string };
+let pr1: number, pr2: number; // pr1: authored by alice (me on GitHub), pr2: authored by bob
 
 async function clean() {
   for (const t of ["prismPrExecutor", "prismPrComment", "prismPrReview", "prismPrPerson", "prismPrLabel", "prismCheck", "prismPullRequest", "prismSyncQueueItem", "prismSyncRun", "prismSyncState", "prismRepository", "prismInstallation"] as const) {
@@ -33,7 +33,6 @@ async function clean() {
   invalidateSettingsSnapshot();
 }
 const mkUser = (n: string, over: Record<string, unknown> = {}) => prisma.user.create({ data: { name: n, email: `prism-exec-${tag}-${n.toLowerCase().replace(/\W/g, "")}@test.local`, role: "user", ...over } });
-const grant = (userId: number, repositoryId: number) => Promise.resolve();
 async function add(repo: number, n: number, over: Parameters<typeof pr>[1] = {}) {
   await upsertPullRequest(repo, mapPullRequest(pr(n, { updatedAt: iso(-n), createdAt: iso(-n - 10), ...over }))!);
   return (await prisma.prismPullRequest.findFirstOrThrow({ where: { repositoryId: repo, number: n } })).id;
@@ -46,18 +45,10 @@ beforeEach(async () => {
   const inst = await prisma.prismInstallation.create({ data: { githubId: BigInt(9001), accountLogin: "allofresh", accountType: "Organization" } });
   const repo = async (id: number, name: string, status = "onboarded") => (await prisma.prismRepository.create({ data: { githubId: BigInt(id), installationId: inst.id, fullName: `allofresh/${name}`, status } })).id;
   A = await repo(5001, "alpha");
-  B = await repo(5002, "bravo", "disabled"); // not readable: access is flat, so only an onboarded repository is visible
   me = await mkUser("Me");
   qya = await mkUser("Qyaqya");
-  outsider = await mkUser("Outsider");
-  ghost = await mkUser("Ghost", { isActive: false });
-  await grant(me.id, A);
-  await grant(qya.id, A);
-  await grant(ghost.id, A); // inactive account: never offered
-  await grant(outsider.id, B);
   pr1 = await add(A, 1, { title: "Alice work", author: { login: "alice", __typename: "User", databaseId: 11 } });
   pr2 = await add(A, 2, { title: "Bob work", author: { login: "bob", __typename: "User", databaseId: 22 }, assignees: { nodes: [{ login: "alice", databaseId: 11 }] } });
-  prB = await add(B, 1, { title: "TOP SECRET", author: { login: "mallory", __typename: "User", databaseId: 99 } });
 });
 afterAll(async () => {
   await clean();

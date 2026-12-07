@@ -11,7 +11,7 @@ export default async function PrismLayout({ children }: { children: React.ReactN
   const user = await getCurrentUser();
   if (!user) return <PrismNotice title="Open PRISM from the catalogue" body="PRISM could not tell who you are. Open it through the catalogue." />;
   if (!(await prismEnabled())) {
-    return <PrismNotice title="PRISM is switched off" body="The GitHub integration has not been turned on yet. Switch it on in Settings > PRISM Integration (/settings/prism)." />;
+    return <PrismNotice title="PRISM is switched off" body="The GitHub integration has not been turned on yet. Switch it on in Settings (/settings)." />;
   }
   return (
     <AppShell userName={user.name}>{children}</AppShell>

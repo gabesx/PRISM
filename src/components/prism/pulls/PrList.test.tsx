@@ -59,13 +59,13 @@ describe("PrList", () => {
   });
   it("says so when there is no access, instead of an empty list", () => {
     const html = render(result({ hasAccess: false, items: [], counts: { open: 0, closed: 0 } }));
-    expect(html).toContain("You have not been granted any repositories yet.");
+    expect(html).toContain("No repositories are onboarded yet.");
     expect(html).not.toContain('role="search"');
   });
   it("says why a personal view is empty when the GitHub account is not linked (and shows no list)", () => {
     const html = render(result({ view: "authored", items: [], identity: { status: "unlinked", reason: "not_linked" } }));
     expect(html).toContain("Your GitHub account is not linked.");
-    expect(html).toContain("My GitHub account");
+    expect(html).toContain("Link it in Settings");
     expect(html).not.toContain('aria-label="Pull requests"');
   });
   it("the Assigned view keeps its list when the GitHub account is not linked (explicit executor assignments need none) and explains what is left out", () => {
