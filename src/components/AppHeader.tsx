@@ -4,8 +4,7 @@ import NotificationBell from "@/components/prism/NotificationBell";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
-import LogoutButton from "@/components/LogoutButton";
-import { ACCOUNT_HREF, buildNav, resolveActiveGroup, type NavGroup } from "@/lib/nav";
+import { ACCOUNT_HREF, buildPrismNav, resolveActiveGroup, type NavGroup } from "@/lib/nav";
 
 const BarChartIcon = (
   <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
@@ -241,108 +240,17 @@ function MobileNav({ groups, active }: { groups: NavGroup[]; active: string | un
   );
 }
 
-function initials(name: string): string {
-  const parts = name.trim().split(/\s+/).filter(Boolean);
-  return ((parts[0]?.[0] ?? "?") + (parts.length > 1 ? parts[parts.length - 1][0] : "")).toUpperCase();
-}
-
-/** Who is signed in: their page, My account and Sign out. */
-function ProfileMenu({ userName, role }: { userName: string; role: string }) {
-  const { open, setOpen, ref, buttonRef, onBlur } = useDisclosure();
-  const item = `block w-full rounded-lg px-3 py-2 text-left text-sm text-slate-700 hover:bg-slate-50 ${focusRing}`;
-  return (
-    <div ref={ref} onBlur={onBlur} className="relative">
-      <button
-        ref={buttonRef}
-        type="button"
-        onClick={() => setOpen(!open)}
-        aria-expanded={open}
-        aria-controls="profile-menu"
-        aria-label={`Account menu for ${userName}`}
-        className={`inline-flex items-center gap-2 rounded-lg p-1 sm:pr-2 hover:bg-slate-100 ${open ? "bg-slate-100" : ""} ${focusRing}`}
-      >
-        <span className="inline-flex h-7 w-7 items-center justify-center rounded-full bg-slate-200 text-xs font-semibold text-slate-700" aria-hidden="true">
-          {initials(userName)}
-        </span>
-        <span className="hidden max-w-[10rem] truncate text-sm text-slate-600 sm:inline">{userName}</span>
-        <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" className={`hidden sm:block transition-transform ${open ? "rotate-180" : ""}`} aria-hidden="true">
-          <polyline points="6 9 12 15 18 9" />
-        </svg>
-      </button>
-      {open && (
-        <div id="profile-menu" className="absolute right-0 top-full z-50 mt-1 w-60 max-w-[calc(100vw-2rem)] rounded-xl border border-slate-200 bg-white p-1 shadow-lg">
-          <div className="px-3 py-2">
-            <p className="truncate text-sm font-medium text-slate-900">{userName}</p>
-            <span className="mt-0.5 inline-block rounded-full bg-slate-100 px-2 py-0.5 text-xs uppercase tracking-wide text-slate-500">{role}</span>
-          </div>
-          <ul className="border-t border-slate-100 pt-1">
-            <li>
-              <Link href={ACCOUNT_HREF} onClick={() => setOpen(false)} className={item}>
-                My account
-              </Link>
-            </li>
-            <li>
-              <LogoutButton className={item} />
-            </li>
-          </ul>
-        </div>
-      )}
-    </div>
-  );
-}
-
-export default function AppHeader({
-  userName,
-  role,
-  canManageSettings,
-  hiddenFeatures = [],
-  brand,
-  canAccessPrism,
-  canManagePrism,
-  showNotifications,
-  navGroups,
-  homeHref = "/prism",
-}: {
-  userName: string;
-  role: string;
-  /** What to show in the profile menu: the role's own name. The menus are still built from `role` (the base role). */
-  canManageSettings?: boolean;
-  hiddenFeatures?: string[];
-  /** Saved branding, when there is any: the application name and light logo. Absent = the built-in header. */
-  brand?: { name: string | null; logoUrl: string | null };
-  /** Show the PRISM menu / the PRISM Integration settings entry (capability checks done by the caller). */
-  canAccessPrism?: boolean;
-  canManagePrism?: boolean;
-  /** Show the notification bell (people with PRISM access: mentions and replies on dashboard comments). */
-  showNotifications?: boolean;
-  /** The PRISM layout supplies its own menus (it does not need performance access); everyone else builds them from the role. */
-  navGroups?: NavGroup[];
-  homeHref?: string;
-}) {
+export default function AppHeader({ userName, showNotifications, homeHref = "/prism" }: { userName: string; showNotifications?: boolean; homeHref?: string }) {
   const pathname = usePathname();
   const active = resolveActiveGroup(pathname);
-  const groups = navGroups ?? buildNav(role, hiddenFeatures, { manageSettings: canManageSettings, prismAccess: canAccessPrism, prismManage: canManagePrism });
+  const groups = buildPrismNav();
 
   return (
     <header className="sticky top-0 z-30 bg-white border-b border-slate-200">
       <div className="relative max-w-[1280px] mx-auto px-4 h-14 flex items-center gap-2 sm:gap-6">
         <Link href={homeHref} className={`flex items-center gap-2 shrink min-w-0 rounded-lg ${focusRing}`}>
-          {brand?.logoUrl ? (
-            // eslint-disable-next-line @next/next/no-img-element -- our own bounded asset route; no image optimizer needed
-            <img src={brand.logoUrl} alt="" className="h-7 w-auto max-w-[8rem] shrink-0 object-contain" />
-          ) : (
-            <span className="inline-flex items-center justify-center w-7 h-7 rounded-lg bg-emerald-600 text-white text-sm font-bold shrink-0">
-              {brand?.name ? brand.name.trim().charAt(0).toUpperCase() || "P" : "P"}
-            </span>
-          )}
-          {brand?.name ? (
-            <span className="font-semibold text-slate-900 truncate">{brand.name}</span>
-          ) : (
-            <>
-              <span className="font-semibold text-slate-900 truncate">Performance</span>
-              <span className="text-slate-400 text-sm hidden sm:inline shrink-0">Dashboard</span>
-            </>
-          )}
+          <span className="inline-flex items-center justify-center w-7 h-7 rounded-lg bg-emerald-600 text-white text-sm font-bold shrink-0">P</span>
+          <span className="font-semibold text-slate-900 truncate">PRISM</span>
         </Link>
 
         {/* key remounts menus on route change so open dropdowns never survive navigation */}
@@ -351,7 +259,9 @@ export default function AppHeader({
         <div className="ml-auto flex items-center gap-1 sm:gap-2 shrink-0">
           {showNotifications && <NotificationBell />}
           <MobileNav key={`m-${pathname}`} groups={groups} active={active} />
-          <ProfileMenu key={`p-${pathname}`} userName={userName} role={role} />
+          <Link href={ACCOUNT_HREF} title="My GitHub account" className={`hidden max-w-[10rem] truncate rounded-lg px-2 py-1 text-sm text-slate-600 hover:bg-slate-100 sm:inline ${focusRing}`}>
+            {userName}
+          </Link>
         </div>
       </div>
     </header>

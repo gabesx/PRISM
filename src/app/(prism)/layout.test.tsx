@@ -47,31 +47,24 @@ beforeEach(() => {
 });
 
 describe("PrismLayout", () => {
-  it("redirects a signed-out visitor to sign in", async () => {
-    await expect(render()).rejects.toThrow("REDIRECT:/login?session=expired");
+  it("shows a notice, not the shell, when the catalogue sent no identity", async () => {
+    const tree = await render();
+    expect(find(tree, "PrismNotice")[0].props.title).toContain("catalogue");
+    expect(find(tree, "AppHeader")).toHaveLength(0);
   });
-  it("opens for every signed-in person and shows the PRISM shell, not a notice", async () => {
-    for (const role of ["user", "manager", "supervisor"]) {
+  it("opens for every person the catalogue identifies, with the shell and no notice", async () => {
+    for (const role of ["user", "manager", "admin"]) {
       as(role);
       const tree = await render();
       expect(find(tree, "PrismNotice"), role).toHaveLength(0);
       const header = find(tree, "AppHeader")[0];
       expect(header.props.homeHref).toBe("/prism");
-      const groups = header.props.navGroups as { id: string; items: { href: string }[] }[];
-      expect(groups.map((g) => g.id)).toEqual(["prism"]); // no settings link for a non-admin
-      expect(groups.flatMap((g) => g.items.map((i) => i.href)).every((h) => h.startsWith("/prism"))).toBe(true);
+      expect(header.props.userName).toBe("Sam");
     }
   });
   it("shows a notice instead of the shell while PRISM is switched off", async () => {
     as("user");
     flag.on = false;
     expect(find(await render(), "PrismNotice")[0].props.title).toContain("switched off");
-  });
-  it("adds the PRISM Integration link to the menu of an admin", async () => {
-    as("admin");
-    const header = find(await render(), "AppHeader")[0];
-    const groups = header.props.navGroups as { id: string; items: { href: string }[] }[];
-    expect(groups.map((g) => g.id)).toEqual(["prism", "settings"]);
-    expect(groups[1].items.map((i) => i.href)).toEqual(["/settings/prism"]);
   });
 });

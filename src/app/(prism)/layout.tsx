@@ -1,53 +1,22 @@
-import { redirect } from "next/navigation";
-import ActivityTracker from "@/components/ActivityTracker";
 import AppHeader from "@/components/AppHeader";
-import PrismFeatureGate, { PrismNotice } from "@/components/prism/PrismFeatureGate";
-import { getCurrentUser, hasPermission } from "@/lib/auth";
-import { canRecordActivity, isActivityLogEnabled } from "@/lib/activity/store";
-import { getShellBranding } from "@/lib/branding/shell";
-import { buildPrismNav } from "@/lib/nav";
-import { hasCapability } from "@/lib/prism/access";
+import { PrismNotice } from "@/components/prism/PrismNotice";
+import { getCurrentUser } from "@/lib/auth";
 import { prismEnabled } from "@/lib/prism/flags";
-import { hiddenFeatureIds } from "@/lib/shellHidden";
 
 /**
- * The PRISM shell. Every signed-in person holds `prism_access` and may open PRISM and every onboarded repository; `prism_manage` (admins) only
- * adds the integration settings.
+ * The PRISM shell. Everyone the catalogue lets through may open PRISM and every onboarded repository; who they are comes from the catalogue's
+ * identity header (lib/auth.ts).
  */
 export default async function PrismLayout({ children }: { children: React.ReactNode }) {
   const user = await getCurrentUser();
-  if (!user) redirect("/login?session=expired");
-
-  if (!hasCapability(user, "prism_access")) {
-    return <PrismNotice title="403 — Forbidden" body="You don't have permission to open PRISM." />;
-  }
+  if (!user) return <PrismNotice title="Open PRISM from the catalogue" body="PRISM could not tell who you are. Open it through the catalogue." />;
   if (!(await prismEnabled())) {
-    return <PrismNotice title="PRISM is switched off" body="An administrator has not turned the GitHub integration on yet." />;
+    return <PrismNotice title="PRISM is switched off" body="The GitHub integration has not been turned on yet. Switch it on in Settings > PRISM Integration (/settings/prism)." />;
   }
-
-  const [activityEnabled, hidden, brand] = await Promise.all([isActivityLogEnabled(), hiddenFeatureIds(), getShellBranding()]);
-  const prismOnlyNav = buildPrismNav({ canOpenSettings: hasCapability(user, "prism_manage"), hidden });
-
   return (
     <div className="min-h-screen bg-slate-100 flex flex-col">
-      <AppHeader
-        userName={user.name}
-        role={user.role}
-        canManageSettings={hasPermission(user, "manage_settings")}
-        hiddenFeatures={hidden}
-        canAccessPrism
-        showNotifications
-        canManagePrism={hasCapability(user, "prism_manage")}
-        navGroups={prismOnlyNav}
-        homeHref="/prism"
-        brand={{ name: brand.name, logoUrl: brand.logoUrl }}
-      />
-      <div className="flex-1">
-        <PrismFeatureGate hidden={hidden} isAdmin={user.role === "admin"}>
-          {children}
-        </PrismFeatureGate>
-      </div>
-      {activityEnabled && canRecordActivity(user) && <ActivityTracker />}
+      <AppHeader userName={user.name} showNotifications homeHref="/prism" />
+      <div className="flex-1">{children}</div>
     </div>
   );
 }

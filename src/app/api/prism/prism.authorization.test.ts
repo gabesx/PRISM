@@ -6,7 +6,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 /**
  * Who may call each PRISM endpoint, through the REAL capability code (lib/prism/access + gate). Only the session lookup, the feature switch
  * and the data layer are replaced. "Passed the gate" is observed as the data layer having been called; a refused call must be shown to have
- * loaded nothing. The matrix is the contract: every signed-in account holds prism_access and prism_comment; only an admin holds prism_manage.
+ * loaded nothing. The matrix is the contract: there are no roles: everyone the catalogue admits may call every route, so only the session (401) and the feature switch (404) can refuse.
  */
 const auth = { user: null as null | { id: number; role: string } };
 vi.mock("@/lib/auth", () => ({ getCurrentUser: async () => auth.user, hasPermission: () => true }));
@@ -94,23 +94,14 @@ beforeEach(() => {
 });
 
 describe.each(calls)("$name", (c) => {
-  const holder = c.need === "manage" ? () => as("admin") : () => as("user");
+  const holder = () => as("user");
 
   it("refuses no session with 401 and loads nothing", async () => {
     as(null);
     expect(await invoke(c)).toBe(401);
     expect(c.touched()).toBe(0);
   });
-  it("refuses everyone who is not an admin on a manage route with 403, and loads nothing", async () => {
-    if (c.need !== "manage") return;
-    for (const role of ["user", "manager", "supervisor"]) {
-      as(role);
-      expect(await invoke(c), role).toBe(403);
-      expect(c.touched()).toBe(0);
-    }
-  });
-  it("lets every signed-in account through an access or comment route", async () => {
-    if (c.need === "manage") return;
+  it("lets every account the catalogue admits through", async () => {
     for (const role of ["user", "manager", "supervisor", "admin"]) {
       as(role);
       expect([401, 403, 404], role).not.toContain(await invoke(c));

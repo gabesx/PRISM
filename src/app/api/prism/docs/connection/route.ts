@@ -1,6 +1,6 @@
 import { NextRequest } from "next/server";
 import { prisma } from "@/lib/db";
-import { requestOriginAllowed } from "@/lib/activity/origin";
+import { requestOriginAllowed } from "@/lib/prism/origin";
 import { json, prismGate } from "@/lib/prism/gate";
 import { loadDocsAuthConfig } from "@/lib/prism/docs/credentials";
 import { connectionState, deleteConnection } from "@/lib/prism/docs/connection";

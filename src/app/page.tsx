@@ -1,7 +1,5 @@
 import { redirect } from "next/navigation";
-import { getCurrentUser } from "@/lib/auth";
 
-export default async function Home() {
-  const user = await getCurrentUser();
-  redirect(user ? "/prism" : "/login");
+export default function Home() {
+  redirect("/prism");
 }

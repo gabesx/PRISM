@@ -16,26 +16,20 @@
     "test:db": "vitest run --config vitest.db.config.ts",
     "db:migrate": "prisma migrate deploy",
     "perf:encrypt-secrets": "tsx scripts/performance/encrypt-secrets.ts",
-    "perf:flag-seeded-passwords": "tsx scripts/performance/flag-seeded-passwords.ts",
-    "user:create": "tsx scripts/create-user.ts"
+    "perf:flag-seeded-passwords": "tsx scripts/performance/flag-seeded-passwords.ts"
   },
   "dependencies": {
-    "@pdf-lib/fontkit": "1.1.1",
     "@prisma/client": "^6.19.3",
     "@upstash/redis": "^1.41.1",
-    "bcryptjs": "^3.0.3",
     "highlight.js": "^11.12.0",
     "jose": "^6.2.18",
     "lucide-react": "^1.81.0",
     "next": "16.4.6",
-    "openid-client": "6.9.1",
-    "pdf-lib": "1.17.1",
     "react": "19.3.1",
     "react-dom": "19.3.1",
     "react-markdown": "^10.1.0",
     "rehype-sanitize": "^6.0.0",
-    "remark-gfm": "^4.0.1",
-    "sharp": "^0.35.5"
+    "remark-gfm": "^4.0.1"
   },
   "devDependencies": {
     "@tailwindcss/postcss": "^4",

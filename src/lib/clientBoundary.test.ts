@@ -121,7 +121,7 @@ describe("client components never reach server-only modules", () => {
   const clients = files.filter((f) => isClientFile(sources.get(f)!));
 
   it("finds the client components (guards against the scan silently matching nothing)", () => {
-    expect(clients.length).toBeGreaterThan(20);
+    expect(clients.length).toBeGreaterThan(10);
   });
 
   it("flags a client component that imports the database layer (self-test of the checker)", () => {

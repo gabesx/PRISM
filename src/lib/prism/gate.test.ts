@@ -53,11 +53,10 @@ describe("repository grants are checked on top of the capability, on every call"
     expect(await status(prismGate("prism_access", { repositoryId: 10 }))).toBe(404);
     expect(grantLevelFor).toHaveBeenCalledTimes(2);
   });
-  it("the order is session (401), capability (403), switch (404), grant (404)", async () => {
+  it("the order is session (401), switch (404), grant (404)", async () => {
     expect(await status(prismGate("prism_access"))).toBe(401);
     as("user");
     flag.on = false;
-    expect(await status(prismGate("prism_manage"))).toBe(403); // capability before the switch: a non-admin cannot learn whether it is on
     expect(await status(prismGate("prism_access"))).toBe(404);
     expect(await status(prismGate("prism_access", { requireEnabled: false }))).toBe(200);
   });

@@ -1,10 +1,24 @@
 import { prisma } from "@/lib/db";
-import { appPublicUrl } from "@/lib/oidc/googleConfig";
 import { decryptSecret, isEncryptionConfigured } from "@/lib/secretBox";
 
 // GitHub Docs' own credentials: the PRISM GitHub App's OAuth client ID and secret, entered by an administrator in Settings > GitHub and saved through
 // the ordinary settings API (the secret is encrypted at rest, masked in the page, and a blank field keeps it). This is the ONLY place they are read,
 // and nothing here returns, logs or describes a secret or why a value could not be decrypted: a problem is a fixed code.
+
+/** The origin the app is published at (APP_PUBLIC_URL), or null when unset or unsafe: https (http only for localhost), a bare origin. */
+export function appPublicUrl(env: NodeJS.ProcessEnv = process.env): string | null {
+  const raw = env.APP_PUBLIC_URL?.trim();
+  if (!raw) return null;
+  try {
+    const url = new URL(raw);
+    const local = url.hostname === "localhost" || url.hostname === "127.0.0.1";
+    if (url.protocol !== "https:" && !(url.protocol === "http:" && local)) return null;
+    if (url.username || url.password || url.search || url.hash || (url.pathname !== "/" && url.pathname !== "")) return null;
+    return url.origin;
+  } catch {
+    return null;
+  }
+}
 
 export const DOCS_CLIENT_ID_KEY = "prism.docs.client_id";
 export const DOCS_CLIENT_SECRET_KEY = "prism.docs.client_secret";

@@ -2,37 +2,7 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
 
-const path = { current: "/settings" };
-vi.mock("next/navigation", () => ({ usePathname: () => path.current }));
-
 const { SettingsCheckboxCard, SettingsSaveBar, SettingsTabs } = await import("./ui");
-const { default: SettingsNav } = await import("../SettingsNav");
-
-const items = [
-  { label: "Branding & Appearance", href: "/settings/branding" },
-  { label: "Authentication & SSO", href: "/settings/auth" },
-  { label: "PRISM Integration", href: "/settings/prism" },
-];
-const nav = (p: string) => {
-  path.current = p;
-  return renderToStaticMarkup(createElement(SettingsNav, { items }, "content"));
-};
-
-describe("SettingsNav sidebar", () => {
-  it("marks the current page (sidebar link + breadcrumb) and lists the grouped headings", () => {
-    const html = nav("/settings/branding");
-    expect(html.match(/aria-current="page"/g)).toHaveLength(2);
-    for (const h of ["Application", "Security &amp; Access"]) expect(html).toContain(h);
-  });
-  it("renders every item as a real link and the page content beside it", () => {
-    const html = nav("/settings/prism");
-    for (const it of items) expect(html).toContain(`href="${it.href}"`);
-    expect(html).toContain("content");
-  });
-  it("renders My account without the sidebar", () => {
-    expect(nav("/settings/account")).not.toContain('aria-label="Settings"');
-  });
-});
 
 describe("SettingsTabs", () => {
   it("uses tab semantics with a roving tabindex", () => {

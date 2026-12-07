@@ -1,42 +1,12 @@
-// Central navigation catalog for the authenticated shell (PRISM + Settings).
-// Items an admin may hide are listed in lib/features.ts; the builders drop the hidden ones.
-
-import { isPathHidden } from "@/lib/features";
+// Navigation catalog: PRISM and its two settings pages.
 
 export type NavItem = { label: string; href: string; hint?: string };
-/** Per-user page (password & profile), reached from the profile menu in the header, not from the Settings navigation. */
-export const ACCOUNT_HREF = "/settings/account";
-
 export type NavGroup = { id: string; label: string; items: NavItem[] };
 
-/** The Settings section is grouped under these headings, in this order. Each Settings page belongs to exactly one. */
-export const SETTINGS_SECTIONS = ["Application", "Security & Access"] as const;
-export type SettingsSection = (typeof SETTINGS_SECTIONS)[number];
+/** Per-person page: link your own GitHub account so GitHub Docs lists what it can read. */
+export const ACCOUNT_HREF = "/settings/account";
 
-const SETTINGS_SECTION_BY_PATH: Record<string, SettingsSection> = {
-  "/settings": "Application",
-  "/settings/branding": "Application",
-  "/settings/auth": "Security & Access",
-  "/settings/prism": "Security & Access",
-};
-
-export function settingsSectionFor(href: string): SettingsSection {
-  return SETTINGS_SECTION_BY_PATH[href.split(/[?#]/)[0]] ?? "Application";
-}
-
-/** The Settings items (already filtered by role and hidden features) under their headings; empty headings are dropped. */
-export function groupSettingsItems(items: NavItem[]): { section: SettingsSection; items: NavItem[] }[] {
-  return SETTINGS_SECTIONS.map((section) => ({ section, items: items.filter((it) => settingsSectionFor(it.href) === section) })).filter(
-    (g) => g.items.length > 0
-  );
-}
-
-/** General settings (/settings) — admin only. */
-export function canViewGeneralSettings(role: string): boolean {
-  return role === "admin";
-}
-
-/** The pull request views, shown in the PRISM sidebar. Repository administration stays under Settings. */
+/** The pull request views, shown in the PRISM sidebar. */
 const PRISM_ITEMS: NavItem[] = [
   { label: "Pull Request List", href: "/prism", hint: "Pull requests of your repositories" },
   { label: "Authored by me", href: "/prism/authored", hint: "Pull requests you opened" },
@@ -46,48 +16,25 @@ const PRISM_ITEMS: NavItem[] = [
 
 /** The dropdown only links into PRISM; the other pull request views live in the PRISM sidebar. */
 const PRISM_DOCS_ITEM: NavItem = { label: "GitHub Docs", href: "/prism/docs", hint: "Markdown documents of your GitHub repositories" };
-const PRISM_MENU_ITEMS: NavItem[] = [PRISM_ITEMS[0], PRISM_DOCS_ITEM];
 
-export type NavCaps = { manageSettings?: boolean; prismAccess?: boolean; prismManage?: boolean };
-
-/** `caps` says what the person may open. Unset: the application settings are admin-only. */
-export function buildNav(role: string, hidden: readonly string[] = [], caps: NavCaps = {}): NavGroup[] {
-  const canManageSettings = caps.manageSettings ?? canViewGeneralSettings(role);
-  const groups: NavGroup[] = [];
-  if (caps.prismAccess) groups.push({ id: "prism", label: "PRISM", items: PRISM_MENU_ITEMS });
-
-  const settingsItems: NavItem[] = [];
-  if (canManageSettings) {
-    settingsItems.push(
-      { label: "Branding & Appearance", href: "/settings/branding", hint: "Name, logo, colours & login page" },
-      { label: "Authentication & SSO", href: "/settings/auth", hint: "Sign-in methods, Google & sessions" }
-    );
-  }
-  if (caps.prismManage) settingsItems.push({ label: "PRISM Integration", href: "/settings/prism", hint: "GitHub connection, repositories & access" });
-  groups.push({ id: "settings", label: "Settings", items: settingsItems });
-
-  return groups
-    .map((g) => ({ ...g, items: g.items.filter((it) => !isPathHidden(it.href, hidden)) }))
-    .filter((g) => g.items.length > 0);
+/** The header menus. */
+export function buildPrismNav(): NavGroup[] {
+  return [
+    { id: "prism", label: "PRISM", items: [PRISM_ITEMS[0], PRISM_DOCS_ITEM] },
+    {
+      id: "settings",
+      label: "Settings",
+      items: [
+        { label: "PRISM Integration", href: "/settings/prism", hint: "GitHub connection, repositories & GitHub Docs credentials" },
+        { label: "My GitHub account", href: ACCOUNT_HREF, hint: "Link your own GitHub account for GitHub Docs" },
+      ],
+    },
+  ];
 }
 
-/** The first page in a menu, in menu order, or null when the menu is empty. */
-export function firstNavHref(groups: readonly NavGroup[]): string | null {
-  return groups.find((g) => g.items.length > 0)?.items[0]?.href ?? null;
-}
-
-/** Resolve which nav group is active from the current pathname. */
+/** Which header menu a path belongs to. */
 export function resolveActiveGroup(pathname: string): string | undefined {
-  if (pathname === ACCOUNT_HREF) return undefined; // the profile menu owns it
   if (pathname.startsWith("/settings")) return "settings";
   if (pathname === "/prism" || pathname.startsWith("/prism/")) return "prism";
   return undefined;
-}
-
-/** The menu for a page inside the PRISM layout: PRISM, plus the PRISM Integration settings for a person who administers it. */
-export function buildPrismNav(opts: { canOpenSettings: boolean; hidden?: readonly string[] }): NavGroup[] {
-  const hidden = opts.hidden ?? [];
-  const groups: NavGroup[] = [{ id: "prism", label: "PRISM", items: PRISM_MENU_ITEMS }];
-  if (opts.canOpenSettings) groups.push({ id: "settings", label: "Settings", items: [{ label: "PRISM Integration", href: "/settings/prism", hint: "GitHub connection, repositories & access" }] });
-  return groups.map((g) => ({ ...g, items: g.items.filter((it) => !isPathHidden(it.href, hidden)) })).filter((g) => g.items.length > 0);
 }
