@@ -49,7 +49,7 @@ process.env.SETTINGS_ENCRYPTION_KEY = "a-long-enough-encryption-key";
 
 // ---- the fake GitHub ---------------------------------------------------------------------------------------------------------------------
 const REPOS: Record<string, { id: number; full: string; files: Record<string, string | { raw: string; symlink?: boolean }> }> = {
-  "1": { id: 1, full: "allofresh/web", files: { "README.md": "# Web\n![shot](docs/img/shot.png)\n![svg](docs/img/chart.svg)\n[guide](docs/guide.md)", "docs/guide.md": "# Guide\n", "docs/img/shot.png": "PNGDATA", "docs/img/chart.svg": "<svg onload=alert(1)/>", "src/main.ts": "export {}", "secrets.png": "SHOULD-NOT-LEAK", "link.md": { raw: "x", symlink: true } } },
+  "1": { id: 1, full: "allofresh/web", files: { "README.md": "# Web\n![shot](docs/img/shot.png)\n![svg](docs/img/chart.svg)\n[guide](docs/guide.md)", "docs/guide.md": "# Guide\n", "docs/img/shot.png": "PNGDATA", "docs/img/chart.svg": "<svg onload=alert(1)/>", "src/main.ts": "export {}", "data/config.json": "{\"a\":1}", "docs/manual.pdf": "%PDF-1.4", "secrets.png": "SHOULD-NOT-LEAK", "link.md": { raw: "x", symlink: true } } },
   "2": { id: 2, full: "allofresh/payroll", files: { "README.md": "# Payroll (private)\n![x](a.png)", "a.png": "PAYROLLPNG" } },
   "9": { id: 9, full: "outsider/other", files: { "README.md": "# Other org" } },
 };
@@ -94,6 +94,7 @@ const routes: Record<string, () => Promise<Handlers>> = {
   document: () => import("./document/route") as Promise<Handlers>,
   image: () => import("./image/route") as Promise<Handlers>,
   branches: () => import("./branches/route") as Promise<Handlers>,
+  file: () => import("./file/route") as Promise<Handlers>,
 };
 const route = (name: string) => routes[name]();
 const call = async (name: string, qs: Record<string, string> = {}) => {
@@ -196,8 +197,8 @@ describe("after access is revoked", () => {
   });
 });
 
-describe("Markdown only, enforced by the server", () => {
-  it("the document endpoint refuses every non-Markdown path before asking GitHub", async () => {
+describe("file types, enforced by the server", () => {
+  it("the document endpoint refuses every unsupported or non-text path before asking GitHub", async () => {
     for (const path of ["src/main.ts", "docs/img/shot.png", "secrets.png", "README", "docs", ".md", "README.md.txt"]) {
       expect((await call("document", { repositoryId: "1", path })).status, path).toBe(415);
     }
@@ -216,10 +217,41 @@ describe("Markdown only, enforced by the server", () => {
     expect(r.status).toBe(200);
     expect(await r.json()).toMatchObject({ path: "docs/guide.md", markdown: "# Guide\n", repository: { fullName: "allofresh/web", defaultBranch: "main" } });
   });
-  it("the tree lists every entry (the page decides what is clickable) and marks only Markdown openable", async () => {
+  it("the tree lists every entry (the page decides what is clickable) and marks only the supported kinds openable", async () => {
     const body = await (await call("tree", { repositoryId: "1" })).json();
     const open = (body.entries as { path: string; openable: boolean }[]).filter((e) => e.openable).map((e) => e.path).sort();
-    expect(open).toEqual(["README.md", "docs/guide.md"]);
+    expect(open).toEqual(["README.md", "data/config.json", "docs/guide.md", "docs/img/chart.svg", "docs/img/shot.png", "docs/manual.pdf", "secrets.png"]);
+  });
+});
+
+describe("other file kinds", () => {
+  it("returns a JSON file as text with its kind", async () => {
+    const r = await call("document", { repositoryId: "1", path: "data/config.json" });
+    expect(r.status).toBe(200);
+    expect(await r.json()).toMatchObject({ path: "data/config.json", kind: "json", markdown: '{"a":1}' });
+  });
+  it("the file endpoint serves a picture sandboxed and a PDF as a PDF, both uncached", async () => {
+    const png = await call("file", { repositoryId: "1", path: "docs/img/shot.png" });
+    expect(png.status).toBe(200);
+    expect(png.headers.get("content-type")).toBe("image/png");
+    expect(png.headers.get("content-security-policy")).toContain("sandbox");
+    expect(png.headers.get("cache-control")).toBe("private, no-store");
+    expect(await png.text()).toBe("PNGDATA");
+    const pdf = await call("file", { repositoryId: "1", path: "docs/manual.pdf" });
+    expect(pdf.status).toBe(200);
+    expect(pdf.headers.get("content-type")).toBe("application/pdf");
+    expect(pdf.headers.get("x-content-type-options")).toBe("nosniff");
+    expect(await pdf.text()).toBe("%PDF-1.4");
+  });
+  it("the file endpoint refuses text and unsupported files before asking GitHub, and the document endpoint refuses pictures", async () => {
+    log.length = 0;
+    for (const path of ["README.md", "data/config.json", "src/main.ts", "LICENSE"]) expect((await call("file", { repositoryId: "1", path })).status, path).toBe(415);
+    expect((await call("document", { repositoryId: "1", path: "docs/manual.pdf" })).status).toBe(415);
+    expect(githubCalls()).toBe(0);
+  });
+  it("a person who cannot read the repository cannot fetch its files", async () => {
+    as("bob");
+    expect((await call("file", { repositoryId: "2", path: "a.png" })).status).toBe(404);
   });
 });
 

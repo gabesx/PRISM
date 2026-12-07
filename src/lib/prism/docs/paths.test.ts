@@ -54,7 +54,8 @@ describe("parseTreeEntries", () => {
     expect(entries.find((e) => e.path === "link.md")).toMatchObject({ type: "other", openable: false });
     expect(entries.find((e) => e.path === "vendor/sub")).toMatchObject({ type: "other", openable: false });
     expect(entries.find((e) => e.path === "docs/deep/er/notes.MD")?.openable).toBe(true);
-    expect(entries.find((e) => e.path === "docs/diagram.png")?.openable).toBe(false);
+    expect(entries.find((e) => e.path === "docs/diagram.png")).toMatchObject({ openable: true, kind: "image" }); // pictures open too
+    expect(entries.find((e) => e.path === "src/lib/util.ts")?.openable).toBe(false); // source code does not
   });
 });
 
@@ -65,10 +66,10 @@ describe("the two tabs", () => {
     expect(names(visibleEntries(entries, "docs"))).not.toContain("assets");
     expect(names(visibleEntries(entries, "docs"))).not.toContain("link.md");
   });
-  it("All files shows everything that is safe to show, with only Markdown openable", () => {
+  it("All files shows everything that is safe to show, with only the supported kinds openable", () => {
     const all = visibleEntries(entries, "files");
     expect(names(all)).toEqual(expect.arrayContaining(["LICENSE", "src", "src/lib/util.ts", "assets/logo.svg", "link.md", "vendor/sub"]));
-    expect(all.filter((e) => e.openable).map((e) => e.path).sort()).toEqual(["README.md", "docs/deep/er/notes.MD", "docs/guide.md"]);
+    expect(all.filter((e) => e.openable).map((e) => e.path).sort()).toEqual(["README.md", "assets/logo.svg", "docs/deep/er/notes.MD", "docs/diagram.png", "docs/guide.md"]);
   });
   it("lists one folder at a time, folders first", () => {
     const root = listDirectory(entries, "files", "");
@@ -86,7 +87,7 @@ describe("the two tabs", () => {
     expect(nearestVisibleDir(entries, "docs", "does/not/exist")).toBe("");
     expect(nearestVisibleDir(entries, "docs", "")).toBe("");
   });
-  it("only Markdown files of the tree are openable", () => {
+  it("only supported files of the tree are openable", () => {
     expect(isOpenableIn(entries, "docs/guide.md")).toBe(true);
     for (const p of ["LICENSE", "docs", "src/index.ts", "link.md", "nope.md"]) expect(isOpenableIn(entries, p), p).toBe(false);
   });
@@ -149,5 +150,18 @@ describe("buildTree", () => {
   it("keeps an unopenable file unopenable and tolerates an empty list", () => {
     expect(buildTree([])).toEqual([]);
     expect(buildTree([e("x.png", "blob")])[0]).toMatchObject({ kind: "file", openable: false });
+  });
+});
+
+import { fileKind, isTextKind } from "./paths";
+describe("fileKind", () => {
+  it("knows the supported kinds by extension, any case, and nothing else", () => {
+    expect(["a.md", "b.JSON", "c.yml", "c.yaml", "d.csv", "d.tsv", "e.sql", "f.PNG", "f.svg", "g.pdf"].map((p) => fileKind(p))).toEqual(["markdown", "json", "yaml", "yaml", "csv", "csv", "sql", "image", "image", "pdf"]);
+    for (const p of [".md", "a/.json", "README", "a.ts", "a.json.bak", "a.exe", "docs/"]) expect(fileKind(p), p).toBeNull();
+  });
+  it("reads everything except pictures and PDFs as text", () => {
+    expect(isTextKind("json")).toBe(true);
+    expect(isTextKind("image")).toBe(false);
+    expect(isTextKind("pdf")).toBe(false);
   });
 });

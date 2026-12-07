@@ -1,0 +1,1 @@
+{"name":"prism","features":{"docs":true,"sync":{"enabled":true,"intervalMinutes":60}},"repositories":["PRISM","web","payroll"],"limits":{"maxBranches":500,"maxFileBytes":20000000},"owner":null}

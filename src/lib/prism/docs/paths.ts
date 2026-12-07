@@ -16,11 +16,23 @@ export function safeRepoPath(input: unknown): string | null {
   return input;
 }
 
-/** The only previewable file type. Case-insensitive on the extension; a bare ".md" file name is not a document. */
+/** Case-insensitive on the extension; a bare ".md" file name is not a document. */
 export function isMarkdownPath(path: string): boolean {
   const name = path.slice(path.lastIndexOf("/") + 1);
   return name.length > 3 && name.toLowerCase().endsWith(".md");
 }
+
+/** What a file can be opened as. Anything else cannot be opened at all (the server refuses it before GitHub is asked). */
+export type FileKind = "markdown" | "json" | "yaml" | "csv" | "sql" | "image" | "pdf";
+const KIND_BY_EXT: Readonly<Record<string, FileKind>> = { md: "markdown", json: "json", yaml: "yaml", yml: "yaml", csv: "csv", tsv: "csv", sql: "sql", png: "image", jpg: "image", jpeg: "image", gif: "image", webp: "image", avif: "image", svg: "image", pdf: "pdf" };
+export function fileKind(path: string): FileKind | null {
+  const name = path.slice(path.lastIndexOf("/") + 1);
+  const dot = name.lastIndexOf(".");
+  if (dot < 1) return null; // no extension, or a dotfile such as ".md"
+  return KIND_BY_EXT[name.slice(dot + 1).toLowerCase()] ?? null;
+}
+/** Text kinds are read as text; images and PDFs are served as bytes by the file endpoint. */
+export const isTextKind = (k: FileKind): boolean => k !== "image" && k !== "pdf";
 
 /** Images a document may embed. SVG is allowed but is always served sandboxed (see the image route). */
 const IMAGE_TYPES: Readonly<Record<string, string>> = {
@@ -72,7 +84,7 @@ function decodePart(s: string): string {
 
 // ---- the tree ------------------------------------------------------------------------------------------------------------------------------
 
-export type TreeEntry = { path: string; type: "blob" | "tree" | "other"; size?: number; openable?: boolean };
+export type TreeEntry = { path: string; type: "blob" | "tree" | "other"; size?: number; openable?: boolean; kind?: FileKind };
 export type DocsTab = "docs" | "files";
 
 /** GitHub's recursive tree -> entries. Submodules and symlinks are listed (All files) but are never openable. */
@@ -84,18 +96,19 @@ export function parseTreeEntries(raw: unknown): TreeEntry[] {
     if (!path) continue;
     const type = e.type === "tree" ? "tree" : e.type === "blob" ? "blob" : "other";
     const plainFile = type === "blob" && e.mode !== "120000";
-    out.push({ path, type: plainFile || type === "tree" ? type : "other", ...(typeof e.size === "number" ? { size: e.size } : {}), openable: plainFile && isMarkdownPath(path) });
+    const kind = plainFile ? fileKind(path) : null;
+    out.push({ path, type: plainFile || type === "tree" ? type : "other", ...(typeof e.size === "number" ? { size: e.size } : {}), openable: kind !== null, ...(kind ? { kind } : {}) });
   }
   return out;
 }
 
-/** Docs tab: only openable Markdown files, and only the folders that hold one somewhere below them. All files: everything. */
+/** Docs tab: only Markdown files, and only the folders that hold one somewhere below them. All files: everything (every openable kind is a link). */
 export function visibleEntries(entries: readonly TreeEntry[], tab: DocsTab): TreeEntry[] {
   if (tab === "files") return [...entries];
-  const docs = entries.filter((e) => e.openable);
+  const docs = entries.filter((e) => e.openable && e.kind === "markdown");
   const folders = new Set<string>();
   for (const d of docs) for (let i = d.path.lastIndexOf("/"); i > 0; i = d.path.lastIndexOf("/", i - 1)) folders.add(d.path.slice(0, i));
-  return entries.filter((e) => e.openable || (e.type === "tree" && folders.has(e.path)));
+  return entries.filter((e) => (e.openable && e.kind === "markdown") || (e.type === "tree" && folders.has(e.path)));
 }
 
 export type DirListing = { dir: string; folders: TreeEntry[]; files: TreeEntry[] };

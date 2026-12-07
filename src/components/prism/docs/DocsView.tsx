@@ -4,12 +4,13 @@ import { notFound } from "next/navigation";
 import { prismPageUser } from "@/lib/prism/gate";
 import { connectionState } from "@/lib/prism/docs/connection";
 import { listUserRepositories } from "@/lib/prism/docs/github";
-import { buildTree, isOpenableIn, nearestVisibleDir, safeRepoPath, visibleEntries, type DocsTab, type TreeEntry } from "@/lib/prism/docs/paths";
+import { buildTree, isOpenableIn, isTextKind, nearestVisibleDir, safeRepoPath, visibleEntries, type DocsTab, type TreeEntry } from "@/lib/prism/docs/paths";
 import { checkDocPath, docsScope, readDocument, readTree, withDocs, type DocsFailure } from "@/lib/prism/docs/service";
 import { isGithubId } from "@/lib/prism/constants";
 import DocMarkdown, { docHref } from "./DocMarkdown";
 import { docsLinkingEnabled } from "@/lib/prism/flags";
 import DocsWorkspace from "./DocsWorkspace";
+import { CsvView, ImageView, JsonView, PdfView } from "./FileViewers";
 import FileTree from "./FileTree";
 import RepoPicker from "./RepoPicker";
 import BranchPicker from "./BranchPicker";
@@ -17,6 +18,16 @@ import { isSafeRef } from "@/lib/prism/docs/github";
 
 type SP = Record<string, string | string[] | undefined>;
 const one = (v: string | string[] | undefined) => (Array.isArray(v) ? v[0] : v);
+
+/** A code fence longer than any run of backticks in the text, so the file can never close it early. */
+function fenced(lang: string, text: string): string {
+  const longest = Math.max(2, ...(text.match(/`+/g) ?? []).map((r) => r.length));
+  const f = "`".repeat(longest + 1);
+  return `${f}${lang}\n${text.replace(/\n$/, "")}\n${f}\n`;
+}
+const fileSrc = (repoId: string, path: string, ref: string | null) => `/api/prism/docs/file?${new URLSearchParams({ repositoryId: repoId, path, ...(ref ? { ref } : {}) })}`;
+/** The same file on github.com: fixed host, the repository's own full name, branch and path percent-encoded segment by segment. */
+const githubUrl = (fullName: string, branch: string, path: string) => `https://github.com/${fullName}/blob/${branch.split("/").map(encodeURIComponent).join("/")}/${path.split("/").map(encodeURIComponent).join("/")}`;
 
 const CONNECT_ERRORS: Record<string, string> = {
   state: "The connection attempt expired or did not match this browser. Try again.",
@@ -128,12 +139,12 @@ export default async function DocsView({ repoId, docSegments, searchParams }: Do
   }
   if (!list.some((r) => r.id === repoId)) notFound(); // not one of THIS person's repositories (the tree read would refuse it as well)
   if (docSegments?.length && !doc?.ok) {
-    return <Pad>{header}<Panel title={doc && doc.error === "not_markdown" ? "Only Markdown files can be opened" : "Not found"}><p>{doc && doc.error === "not_markdown" ? "GitHub Docs previews .md files only." : "This document does not exist."}</p></Panel></Pad>;
+    return <Pad>{header}<Panel title={doc && doc.error === "unsupported" ? "This file type cannot be opened" : "Not found"}><p>{doc && doc.error === "unsupported" ? "GitHub Docs shows Markdown, JSON, YAML, CSV, SQL, pictures and PDFs." : "This document does not exist."}</p></Panel></Pad>;
   }
 
   const [treeRes, docRes] = await Promise.all([
     withDocs(user.id, "read", (c) => readTree(c, repoId, ref)),
-    doc?.ok ? withDocs(user.id, "read", (c) => readDocument(c, repoId, doc.path, ref)) : Promise.resolve(null),
+    doc?.ok && isTextKind(doc.kind) ? withDocs(user.id, "read", (c) => readDocument(c, repoId, doc.path, ref)) : Promise.resolve(null),
   ]);
   if (!treeRes.ok) return <Pad>{header}<FailurePanel f={treeRes.failure} contentsHint={!scope.contentsGranted} /></Pad>;
   const { repository, branch, tree } = treeRes.value;
@@ -183,9 +194,9 @@ export default async function DocsView({ repoId, docSegments, searchParams }: Do
       </div>
       {tree.truncated && <p role="status" className="mx-3 mt-2.5 rounded-xl border border-amber-200 bg-amber-50 p-3 text-[11px] leading-snug text-amber-900"><strong>Incomplete tree:</strong> GitHub returned an incomplete file tree for this very large repository. Some files and folders are missing.</p>}
       <div className="min-h-0 flex-1 overflow-y-auto p-2.5">
-        {nodes.length === 0 ? <p className="px-2 py-6 text-center text-xs text-slate-500">{tree.empty ? "This repository is empty." : tab === "docs" ? "No Markdown documents in this repository." : "This folder is empty."}</p> : <FileTree nodes={nodes} activePath={activePath} open={openDirs} href={(path) => link({ path })} />}
+        {nodes.length === 0 ? <p className="px-2 py-6 text-center text-xs text-slate-500">{tree.empty ? "This repository is empty." : tab === "docs" ? "No Markdown documents in this repository. Try All files." : "This folder is empty."}</p> : <FileTree nodes={nodes} activePath={activePath} open={openDirs} href={(path) => link({ path })} />}
       </div>
-      <p className="flex items-center justify-between gap-2 border-t border-slate-200 bg-white px-3 py-2 text-[11px] text-slate-400"><span className="truncate">{tab === "docs" ? "Showing .md files only" : "Only .md files can be opened"}</span></p>
+      <p className="flex items-center justify-between gap-2 border-t border-slate-200 bg-white px-3 py-2 text-[11px] text-slate-400"><span className="truncate">{tab === "docs" ? "Showing .md files only" : "Markdown, JSON, YAML, CSV, SQL, pictures and PDFs open"}</span></p>
     </>
   );
 
@@ -195,7 +206,8 @@ export default async function DocsView({ repoId, docSegments, searchParams }: Do
       <DocsWorkspace
         account={accountPill}
         crumbs={{ repo: repository.fullName.split("/")[1], segments: doc?.ok ? doc.path.split("/") : [], branch }}
-        hasDoc={Boolean(doc?.ok && docOk && docRes?.ok)}
+        hasDoc={Boolean(doc?.ok && docOk && (docRes?.ok || (doc.ok && !isTextKind(doc.kind))))}
+        githubUrl={doc?.ok && docOk ? githubUrl(repository.fullName, branch, doc.path) : null}
         files={files}
       >
         {!doc ? (
@@ -204,8 +216,13 @@ export default async function DocsView({ repoId, docSegments, searchParams }: Do
           <Panel title="Not found"><p>That document is not on the branch {branch}.</p></Panel>
         ) : docRes && !docRes.ok ? (
           <FailurePanel f={docRes.failure} />
+        ) : doc.ok && !isTextKind(doc.kind) ? (
+          doc.kind === "pdf" ? <PdfView src={fileSrc(repository.id, doc.path, refQuery)} name={doc.path.slice(doc.path.lastIndexOf("/") + 1)} /> : <ImageView src={fileSrc(repository.id, doc.path, refQuery)} name={doc.path.slice(doc.path.lastIndexOf("/") + 1)} />
         ) : docRes?.ok && doc.ok ? (
-          <DocMarkdown key={`${repository.id}:${branch}:${doc.path}`} markdown={docRes.value.markdown} ctx={{ repoId: repository.id, docPath: doc.path, openable, ref: refQuery }} />
+          doc.kind === "json" ? <JsonView text={docRes.value.markdown} />
+          : doc.kind === "csv" ? <CsvView text={docRes.value.markdown} tab={doc.path.toLowerCase().endsWith(".tsv")} />
+          : doc.kind === "yaml" || doc.kind === "sql" ? <DocMarkdown key={`${repository.id}:${branch}:${doc.path}`} markdown={fenced(doc.kind, docRes.value.markdown)} ctx={{ repoId: repository.id, docPath: doc.path, openable, ref: refQuery }} />
+          : <DocMarkdown key={`${repository.id}:${branch}:${doc.path}`} markdown={docRes.value.markdown} ctx={{ repoId: repository.id, docPath: doc.path, openable, ref: refQuery }} />
         ) : null}
       </DocsWorkspace>
     </div>

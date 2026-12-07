@@ -89,3 +89,36 @@ describe("DocMarkdown Mermaid", () => {
     expect(out).toContain("A-&gt;&gt;B: hi");
   });
 });
+
+describe("DocMarkdown callouts, collapsible sections and code copy", () => {
+  it("turns > [!WARNING] into a labelled callout without the marker text", () => {
+    const out = html("> [!WARNING]\n> Do not **deploy** on Friday.\n\n> a plain quote");
+    expect(out).toContain('role="note"');
+    expect(out).toContain('aria-label="Warning"');
+    expect(out).toContain("<strong>deploy</strong>");
+    expect(out).not.toContain("[!WARNING]");
+    expect(out).toContain("<blockquote"); // the ordinary quote stays a quote
+  });
+  it("turns <details><summary> into a collapsible section, in one block or split by blank lines, and keeps the body as Markdown", () => {
+    const split = html("<details>\n<summary>More **info**</summary>\n\nBody with `code`.\n\n</details>");
+    expect(split).toContain("<details");
+    expect(split).toContain("<summary");
+    expect(split).toContain("More **info**"); // the summary is kept as plain text, never interpreted
+    expect(split).toContain("<code");
+    const one = html("<details open><summary>Open</summary>\nInline body\n</details>");
+    expect(one).toContain("<details");
+    expect(one).toContain("open");
+    expect(one).toContain("Inline body");
+  });
+  it("still drops any other raw HTML, and an unclosed <details> is not a section", () => {
+    const out = html('<script>alert(1)</script>\n\n<img src="https://evil.example/x.png" onerror="x()">\n\n<details>\n<summary>never closed</summary>');
+    expect(out).not.toContain("<script");
+    expect(out).not.toContain("<img");
+    expect(out).not.toContain("<details");
+  });
+  it("puts a copy button on code blocks and opens repository images through the zoom wrapper", () => {
+    const out = html("```ts\nconst a = 1;\n```\n\n![pic](pic.png)");
+    expect(out).toContain('aria-label="Copy code"');
+    expect(out).toContain('aria-label="Enlarge: pic"');
+  });
+});
