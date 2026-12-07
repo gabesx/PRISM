@@ -15,6 +15,8 @@ export type ParsedQuery = {
   draft: boolean | null;
   authors: string[];
   assignees: string[];
+  /** `done-by:` values: an executor name (account or free text), `@me`, or `none` (nobody set, the author counts) */
+  executors: string[];
   reviewRequested: string[];
   labels: string[];
   repos: string[];
@@ -38,7 +40,7 @@ export function tokenize(q: string): string[] {
 const unquote = (v: string) => (v.length >= 2 && v.startsWith('"') && v.endsWith('"') ? v.slice(1, -1) : v);
 
 export function parseQuery(q: string): ParsedQuery {
-  const out: ParsedQuery = { text: [], inTitleOnly: false, state: null, draft: null, authors: [], assignees: [], reviewRequested: [], labels: [], repos: [], review: null, sort: null, errors: [] };
+  const out: ParsedQuery = { text: [], inTitleOnly: false, state: null, draft: null, authors: [], assignees: [], executors: [], reviewRequested: [], labels: [], repos: [], review: null, sort: null, errors: [] };
   if (q.length > MAX_QUERY_LENGTH) out.errors.push({ token: "", message: `The search is limited to ${MAX_QUERY_LENGTH} characters; the rest was ignored.` });
   const tokens = tokenize(q);
   if (tokens.length > MAX_TOKENS) out.errors.push({ token: "", message: `At most ${MAX_TOKENS} search terms are used; the rest were ignored.` });
@@ -75,6 +77,9 @@ export function parseQuery(q: string): ParsedQuery {
         if (list.length < 10) list.push(value.toLowerCase());
         break;
       }
+      case "done-by":
+        if (out.executors.length < 10) out.executors.push(v);
+        break;
       case "label":
         if (out.labels.length < 10) out.labels.push(value);
         break;

@@ -5,8 +5,7 @@ import { useState } from "react";
 
 type Person = { id: number; name: string };
 
-// Sets who actually did the work on this pull request. A dashboard-only mapping: nothing is sent to GitHub. People are chosen by their Performance
-// account name, from those who hold an active grant on this repository.
+// Sets who actually did the work on this pull request. A dashboard-only mapping: nothing is sent to GitHub. People come from the Settings > Users list.
 export default function ExecutorPicker({ pullRequestId, authorLogin, current, candidates }: { pullRequestId: number; authorLogin: string | null; current: Person | null; candidates: Person[] }) {
   const router = useRouter();
   const [value, setValue] = useState<string>(current ? String(current.id) : "");
@@ -18,7 +17,7 @@ export default function ExecutorPicker({ pullRequestId, authorLogin, current, ca
     setBusy(true);
     setMessage(null);
     try {
-      const res = await fetch(`/api/prism/pull-requests/${pullRequestId}/executor`, { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ userId: value === "" ? null : Number(value) }) });
+      const res = await fetch(`/api/prism/pull-requests/${pullRequestId}/executor`, { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ personId: value === "" ? null : Number(value) }) });
       if (res.ok) {
         setMessage({ ok: true, text: "Saved." });
         router.refresh();

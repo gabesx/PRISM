@@ -47,4 +47,10 @@ describe("PrismSidebar", () => {
   it("is a labelled navigation landmark", () => {
     expect(renderToStaticMarkup(<PrismSidebar />)).toContain('<nav aria-label="PRISM"');
   });
+  it("hides the entries turned off in Settings, but never the Pull Request List", () => {
+    nav.path = "/prism";
+    nav.from = null;
+    expect(links(renderToStaticMarkup(<PrismSidebar hidden={["authored", "docs"]} />)).map((l) => l[1])).toEqual(["Pull Request List", "Assigned to me", "Review Request"]);
+    expect(links(renderToStaticMarkup(<PrismSidebar hidden={["all", "authored", "assigned", "review-requests", "docs"]} />)).map((l) => l[1])).toEqual(["Pull Request List"]);
+  });
 });

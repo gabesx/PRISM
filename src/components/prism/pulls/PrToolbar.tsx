@@ -73,6 +73,7 @@ export default function PrToolbar({ basePath, q, tab, facets }: { basePath: stri
         {select("label", "Labels", facets.labels.map((l) => [l.name, `${l.name} (${l.count})`] as const))}
         {select("review", "Reviews", REVIEWS)}
         {select("assignee", "Assignee", [["@me", "Me"], ...facets.assignees.map((a) => [a.login.toLowerCase(), `${a.login} (${a.count})`] as const)])}
+        {select("done-by", "Done by", [["@me", "Me"], ["none", "Not set (the author)"], ...facets.executors.map((x) => [x.name, `${x.name} (${x.count})`] as const)])}
         {select("sort", "Sort", SORTS)}
       </div>
     </div>

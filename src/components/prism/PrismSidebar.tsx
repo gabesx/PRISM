@@ -22,7 +22,8 @@ const ITEMS: { view: ListView; icon: typeof GitPullRequest }[] = [
 const item = (on: boolean) =>
   `flex items-center gap-3 rounded-xl px-3.5 py-2.5 sb-collapsed:justify-center sb-collapsed:px-0 text-[0.9375rem] whitespace-nowrap transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 ${on ? "bg-gradient-to-r from-indigo-600 to-violet-600 font-medium text-white shadow-lg shadow-indigo-600/30" : "text-slate-600 hover:bg-slate-100 hover:text-slate-900"}`;
 
-export default function PrismSidebar({ userName }: { userName?: string }) {
+/** `hidden`: entries an administrator turned off in Settings > Sidebar. The Pull Request List is always shown. */
+export default function PrismSidebar({ userName, hidden = [] }: { userName?: string; hidden?: string[] }) {
   const pathname = usePathname();
   const openSettings = useSecretClicks("/settings"); // Settings has no menu entry: seven quick clicks on "PRISM" open it
   const from = useSearchParams().get("from");
@@ -40,7 +41,7 @@ export default function PrismSidebar({ userName }: { userName?: string }) {
         </div>
       </div>
       <ul className="flex lg:flex-col gap-1.5 overflow-x-auto">
-        {ITEMS.map(({ view, icon: Icon }) => (
+        {ITEMS.filter(({ view }) => view === "all" || !hidden.includes(view)).map(({ view, icon: Icon }) => (
           <li key={view} className="shrink-0">
             <Link href={VIEW_PATHS[view]} aria-current={active === view ? "page" : undefined} className={item(active === view)}>
               <Icon size={16} aria-hidden="true" />
@@ -48,12 +49,14 @@ export default function PrismSidebar({ userName }: { userName?: string }) {
             </Link>
           </li>
         ))}
+        {!hidden.includes("docs") && (
         <li className="shrink-0">
           <Link href="/prism/docs" aria-current={onDocs ? "page" : undefined} className={item(onDocs)}>
             <BookOpen size={16} aria-hidden="true" />
             <span className="sb-collapsed:sr-only">GitHub Docs</span>
           </Link>
         </li>
+        )}
       </ul>
       {userName ? <GithubProfileMenu userName={userName} /> : null}
     </nav>

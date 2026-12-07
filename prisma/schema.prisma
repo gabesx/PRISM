@@ -22,7 +22,7 @@ model User {
 
   auditLogs               AuditLog[]
   prismGithubConnection   PrismGithubConnection?
-  prismExecutorOf         PrismPrExecutor[]      @relation("PrismExecutorUser")
+  prismExecutorPerson     PrismExecutorPerson?   @relation("PrismExecutorAccount")
   prismExecutorSet        PrismPrExecutor[]      @relation("PrismExecutorAssigner")
   prismNotes              PrismPrNote[]
   prismMentions           PrismPrNoteMention[]
@@ -236,17 +236,31 @@ model PrismPrPerson {
 // work can be someone else, so a person with access sets the executor here. One executor per pull request. Never sent to GitHub and never written by
 // synchronisation (sync does not touch this table); it disappears with the pull request row.
 model PrismPrExecutor {
-  id            Int              @id @default(autoincrement())
-  pullRequestId Int              @unique @map("pull_request_id")
-  pullRequest   PrismPullRequest @relation(fields: [pullRequestId], references: [id], onDelete: Cascade)
-  userId        Int              @map("user_id")
-  user          User             @relation("PrismExecutorUser", fields: [userId], references: [id], onDelete: Cascade)
-  assignedById  Int?             @map("assigned_by_id")
-  assignedBy    User?            @relation("PrismExecutorAssigner", fields: [assignedById], references: [id], onDelete: SetNull)
-  assignedAt    DateTime         @default(now()) @map("assigned_at")
+  id            Int                 @id @default(autoincrement())
+  pullRequestId Int                 @unique @map("pull_request_id")
+  pullRequest   PrismPullRequest    @relation(fields: [pullRequestId], references: [id], onDelete: Cascade)
+  personId      Int                 @map("person_id")
+  person        PrismExecutorPerson @relation(fields: [personId], references: [id], onDelete: Restrict)
+  assignedById  Int?                @map("assigned_by_id")
+  assignedBy    User?               @relation("PrismExecutorAssigner", fields: [assignedById], references: [id], onDelete: SetNull)
+  assignedAt    DateTime            @default(now()) @map("assigned_at")
 
-  @@index([userId])
+  @@index([personId])
   @@map("prism_pr_executors")
+}
+
+// Someone who can be named as the executor of a pull request (Settings > Users). Either linked to an account (userId set: the account's name is shown) or plain
+// text (userId null) until it is linked later. Linking moves nothing: pull requests point at the person row, so they follow the link.
+model PrismExecutorPerson {
+  id        Int               @id @default(autoincrement())
+  name      String            @db.VarChar(120)
+  userId    Int?              @unique @map("user_id")
+  user      User?             @relation("PrismExecutorAccount", fields: [userId], references: [id], onDelete: SetNull)
+  createdAt DateTime          @default(now()) @map("created_at")
+  updatedAt DateTime          @updatedAt @map("updated_at")
+  executors PrismPrExecutor[]
+
+  @@map("prism_executor_people")
 }
 
 // A dashboard-only comment (or one-level reply) on a pull request, keyed by the INTERNAL pull request id (prism_pull_requests.id, the id in /prism/pull-requests/{id}).

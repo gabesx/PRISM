@@ -43,7 +43,7 @@ describe("credentials", () => {
   it("client components (those marked \"use client\") import PRISM server modules only as types or pure helpers, so no credential reader can reach the browser bundle", () => {
     for (const { file, text } of all.filter((f) => f.file.startsWith("src/components/prism") && /^\s*"use client"/.test(f.text))) {
       for (const m of text.matchAll(/^import\s+(?!type\b)[^;]*from\s+"@\/lib\/prism\/([^"]+)"/gm)) {
-        expect(["constants", "health", "pulls/http", "pulls/mentions", "pulls/messages", "pulls/search"], `${file} imports @/lib/prism/${m[1]} at runtime`).toContain(m[1]);
+        expect(["constants", "health", "pulls/http", "pulls/mentions", "pulls/messages", "pulls/search", "sidebar"], `${file} imports @/lib/prism/${m[1]} at runtime`).toContain(m[1]);
       }
     }
   });

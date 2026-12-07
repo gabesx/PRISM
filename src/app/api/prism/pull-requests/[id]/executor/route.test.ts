@@ -18,37 +18,37 @@ beforeEach(() => {
 
 describe("PUT /api/prism/pull-requests/[id]/executor", () => {
   it("signed out is 401 and nothing is called", async () => {
-    expect((await call("1", { userId: 2 })).status).toBe(401);
+    expect((await call("1", { personId: 2 })).status).toBe(401);
     expect(setExecutor).not.toHaveBeenCalled();
   });
   it("validates the id and the body before anything is looked up", async () => {
     asUser();
-    expect((await call("abc", { userId: 2 })).status).toBe(404);
+    expect((await call("abc", { personId: 2 })).status).toBe(404);
     expect((await call("1", null, "not json")).status).toBe(422);
     expect((await call("1", {})).status).toBe(422);
-    expect((await call("1", { userId: "2; drop table x" })).status).toBe(422);
-    expect((await call("1", { userId: -3 })).status).toBe(422);
-    expect((await call("1", { userId: 1.5 })).status).toBe(422);
+    expect((await call("1", { personId: "2; drop table x" })).status).toBe(422);
+    expect((await call("1", { personId: -3 })).status).toBe(422);
+    expect((await call("1", { personId: 1.5 })).status).toBe(422);
     expect(setExecutor).not.toHaveBeenCalled();
   });
   it("passes the caller's own id (never one from the body) and maps the outcomes: set, clear, not found, not eligible", async () => {
     asUser();
     setExecutor.mockResolvedValueOnce({ ok: true, executor: { id: 2, name: "Qyaqya" }, changed: true });
-    const ok = await call("7", { userId: 2, actorId: 99 });
+    const ok = await call("7", { personId: 2, actorId: 99 });
     expect(ok.status).toBe(200);
     expect(await ok.json()).toMatchObject({ success: true, executor: { name: "Qyaqya" }, changed: true });
     expect(setExecutor).toHaveBeenLastCalledWith(5, 7, 2);
     setExecutor.mockResolvedValueOnce({ ok: true, executor: null, changed: true });
-    await call("7", { userId: null });
+    await call("7", { personId: null });
     expect(setExecutor).toHaveBeenLastCalledWith(5, 7, null);
     setExecutor.mockResolvedValueOnce({ ok: false, reason: "not_found" });
-    expect((await call("7", { userId: 2 })).status).toBe(404);
+    expect((await call("7", { personId: 2 })).status).toBe(404);
     setExecutor.mockResolvedValueOnce({ ok: false, reason: "not_eligible" });
-    expect((await call("7", { userId: 2 })).status).toBe(409);
+    expect((await call("7", { personId: 2 })).status).toBe(409);
   });
   it("responses are never cached", async () => {
     asUser();
     setExecutor.mockResolvedValueOnce({ ok: false, reason: "not_found" });
-    expect((await call("7", { userId: 2 })).headers.get("cache-control")).toBe("private, no-store");
+    expect((await call("7", { personId: 2 })).headers.get("cache-control")).toBe("private, no-store");
   });
 });
