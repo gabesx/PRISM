@@ -1,0 +1,140 @@
+name: CI
+
+# Only pull requests that target main (keeps Actions minutes down): no run on pushes to main and no nightly sweep.
+# Note: the nightly sweep used to re-check open PRs after another PR landed on main; without it, re-run a PR's checks
+# yourself (or push a commit) if main moved after the PR was opened.
+on:
+  pull_request:
+    branches: [main]
+
+# Least privilege by default; jobs that need more declare it themselves.
+permissions:
+  contents: read
+
+jobs:
+  merge-order:
+    name: merge order
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: read
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          # the check compares branch tips against main, so it needs real history
+          fetch-depth: 0
+
+      - name: No stranded work, no PR stacked on a dead base
+        run: bash scripts/ci/check-stranded-branches.sh
+        env:
+          GH_TOKEN: ${{ github.token }}
+
+  check:
+    name: lint · types · test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+
+      - name: Install
+        run: npm ci
+
+      - name: Generate Prisma client
+        run: npx prisma generate
+
+      - name: ESLint
+        run: npm run lint
+
+      - name: Typecheck
+        run: npx tsc --noEmit
+
+      - name: Unit tests
+        run: npm test
+
+      # `tsc` cannot see what only `next build` checks: server/client import boundaries, route
+      # exports, page and config errors. Without this they first fail in the production image build.
+      # The values are placeholders so the build never needs a real database or secret
+      # (every page is rendered on demand, so nothing connects at build time).
+      - name: Build
+        run: npx next build
+        env:
+          DATABASE_URL: postgresql://build:build@127.0.0.1:1/build
+          DIRECT_URL: postgresql://build:build@127.0.0.1:1/build
+          SESSION_SECRET: ci-build-placeholder-not-a-secret
+          NEXT_TELEMETRY_DISABLED: "1"
+
+  # Migrations are replayed on an empty, throwaway PostgreSQL service (never a real database):
+  # history rules, every migration applies in order, and the result equals prisma/schema.prisma.
+  migrations:
+    name: migrations
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        # Production runs PostgreSQL 17 (docker/docker-compose.yml).
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: replay
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          # the history check compares against the base branch
+          fetch-depth: 0
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+
+      - name: Install
+        run: npm ci
+
+      - name: Migration history, replay and schema drift
+        run: bash scripts/ci/check-migrations.sh
+        env:
+          REPLAY_DATABASE_URL: postgresql://postgres:replay@localhost:5432/postgres
+          # The branch this PR targets, not always main (a stacked PR targets another branch). Empty on a
+          # push or the nightly run, where HEAD is main itself and there is nothing to compare.
+          BASE_REF: origin/${{ github.base_ref || 'main' }}
+          # On a pull request, a base that cannot be found is an error, not a skipped check.
+          REQUIRE_BASE: ${{ github.event_name == 'pull_request' && '1' || '' }}
+
+      # The same service, now migrated: sign-offs with real transactions and the per-person lock
+      # (a mock cannot check those). The tests refuse any host that is not localhost / the service.
+      - name: Database tests
+        run: npm run test:db
+        env:
+          DATABASE_URL: postgresql://postgres:replay@localhost:5432/postgres
+          DIRECT_URL: postgresql://postgres:replay@localhost:5432/postgres
+          SESSION_SECRET: ci-test-placeholder-not-a-secret
+
+  audit:
+    name: dependency audit
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+
+      - name: Install
+        run: npm ci --ignore-scripts
+
+      # Production dependencies only. Every high or critical finding fails unless it is one
+      # specific advisory on one specific package, listed in scripts/ci/auditGate.ts and
+      # docs/security-exceptions.md, and not past its review date. A different advisory,
+      # a different package or a critical finding always fails.
+      - name: Audit production dependencies
+        run: npx tsx scripts/ci/audit-gate.ts

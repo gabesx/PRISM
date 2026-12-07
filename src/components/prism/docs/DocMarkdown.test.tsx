@@ -1,0 +1,65 @@
+import { renderToStaticMarkup } from "react-dom/server";
+import { describe, expect, it } from "vitest";
+import DocMarkdown from "./DocMarkdown";
+
+const ctx = { repoId: "42", docPath: "docs/guide/intro.md", openable: new Set(["README.md", "docs/other.md", "docs/guide/intro.md", "docs/guide/two words.md"]) };
+const html = (md: string) => renderToStaticMarkup(<DocMarkdown markdown={md} ctx={ctx} />);
+
+describe("DocMarkdown", () => {
+  it("renders GitHub-flavoured Markdown: headings with anchors, tables, task lists and highlighted code", () => {
+    const out = html(["# Title", "", "## Getting Started", "## Getting Started", "", "| a | b |", "|---|---|", "| 1 | 2 |", "", "- [x] done", "- [ ] todo", "", "```ts", "const x: number = 1;", "```"].join("\n"));
+    expect(out).toContain('<h1 id="title"');
+    expect(out).toContain('id="getting-started"');
+    expect(out).toContain('id="getting-started-1"'); // a repeated heading is numbered, like GitHub
+    expect(out).toContain('href="#getting-started"'); // the heading's own anchor link
+    expect(out).toContain("<table");
+    const boxes = out.match(/<input[^>]*type="checkbox"[^>]*>/g) ?? [];
+    expect(boxes).toHaveLength(2);
+    expect(boxes[0]).toContain('checked=""');
+    expect(boxes[1]).not.toContain("checked");
+    expect(boxes.every((b) => b.includes('disabled=""'))).toBe(true); // read-only: a reader cannot tick anything
+    expect(out).toContain("hljs-keyword");
+  });
+
+  it("relative links to Markdown files in the tree become PRISM routes (same repository), with heading fragments", () => {
+    const out = html("[a](../other.md) [b](../../README.md#install) [c](/README.md) [d](./two%20words.md#x-y)");
+    expect(out).toContain('href="/prism/docs/42/docs/other.md"');
+    expect(out).toContain('href="/prism/docs/42/README.md#install"');
+    expect(out).toContain('href="/prism/docs/42/README.md"');
+    expect(out).toContain('href="/prism/docs/42/docs/guide/two%20words.md#x-y"');
+  });
+
+  it("a heading link stays on the page", () => {
+    expect(html("[jump](#Some%20Heading)")).toContain('href="#Some%20Heading"');
+  });
+
+  it("anything else relative is text, never a link: source files, folders, missing documents, paths that leave the repository", () => {
+    const out = html("[src](../../src/index.ts) [dir](../) [gone](missing.md) [up](../../../../etc/passwd) [img](pic.png)");
+    expect(out).not.toContain("<a ");
+    for (const t of ["src", "dir", "gone", "up", "img"]) expect(out).toContain(`<span>${t}</span>`);
+  });
+
+  it("external links open safely in a new tab; dangerous schemes are plain text", () => {
+    const out = html("[ok](https://example.com/x) [mail](mailto:a@b.c) [js](javascript:alert(1)) [data](data:text/html,x) [proto](//evil.example/x)");
+    expect(out).toContain('href="https://example.com/x" target="_blank" rel="noopener noreferrer nofollow"');
+    expect(out).toContain('href="mailto:a@b.c"');
+    expect(out).not.toMatch(/href="(javascript|data):/);
+    expect(out).not.toContain("evil.example");
+  });
+
+  it("a repository image loads through the authenticated endpoint, scoped to this document; another host's image is never loaded", () => {
+    const out = html("![shot](img/a%20b.png) ![remote](https://tracker.example/pixel.png) ![bad](../../../../x.png) ![notimage](a.txt)");
+    expect(out).toContain('src="/api/prism/docs/image?repositoryId=42&amp;doc=docs%2Fguide%2Fintro.md&amp;path=docs%2Fguide%2Fimg%2Fa+b.png"');
+    expect(out).not.toMatch(/<img[^>]*src="https?:/); // nothing is loaded from another host: only a labelled link is offered
+    expect(out).toContain("Image: remote");
+    expect(out.match(/<img /g)).toHaveLength(1);
+  });
+
+  it("raw HTML is text and scripts, handlers and styles never reach the page", () => {
+    const out = html('<script>alert(1)</script>\n\n<img src=x onerror="alert(2)">\n\n<a href="javascript:alert(3)" onclick="x()">hi</a>\n\n<div style="position:fixed">z</div>');
+    expect(out).not.toContain("<script");
+    expect(out).not.toMatch(/<img[^>]*onerror/);
+    expect(out).not.toMatch(/<a[^>]*onclick/);
+    expect(out).not.toContain("<div style");
+  });
+});

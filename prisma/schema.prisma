@@ -1,0 +1,2227 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider  = "postgresql"
+  // Connection the app uses at runtime (pooled if behind a transaction pooler).
+  url       = env("DATABASE_URL")
+  // Direct, non-pooled connection — used by `prisma migrate`.
+  directUrl = env("DIRECT_URL")
+}
+
+// ---------- Application users & auth (PRD §2) ----------
+
+model User {
+  id               Int     @id @default(autoincrement())
+  prismGithubConnection PrismGithubConnection?
+  name             String
+  email            String  @unique
+  // NULL = no password set (SSO-only or pending account); every reader must treat it as "cannot sign in by password".
+  passwordHash     String? @map("password_hash")
+  role             String  @default("manager") // a roles.key: the built-ins admin | supervisor | manager | user, or a custom role such as leads | guest
+  roleRef          Role    @relation(fields: [role], references: [key], onUpdate: Cascade, onDelete: Restrict)
+  // extra permission grants beyond the role defaults, JSON string array
+  extraPermissions String? @map("extra_permissions")
+  isActive         Boolean @default(true) @map("is_active")
+  // active | pending | rejected. Only "active" accounts may hold a session; pending/rejected come from the registration flow.
+  status           String  @default("active") @db.VarChar(16)
+
+  // Bumped on every password change/reset; the session JWT carries the value it
+  // was minted with, so rotating a password invalidates existing cookies.
+  sessionVersion     Int     @default(0) @map("session_version")
+  // Set for seeded and admin-created/reset accounts — forces a password change
+  // before the rest of the app is reachable.
+  mustChangePassword Boolean @default(false) @map("must_change_password")
+
+  // Visibility scopes (PRD §2.4) — nullable JSON string arrays
+  performanceRolesScope       String? @map("performance_roles_scope")
+  performanceTribesScope      String? @map("performance_tribes_scope")
+  performanceJiraUserIdsScope String? @map("performance_jira_user_ids_scope")
+
+  jiraUsers            JiraUser[]
+  auditLogs            AuditLog[]
+  activity             UserActivity[]
+  legalAcknowledgments PolicyAcknowledgment[]
+  sessions             UserSession[]
+  oidcFlows            OidcFlow[]
+  identities           UserIdentity[]
+  linkChallenges       LinkChallenge[]
+  registrationRequest  RegistrationRequest? @relation("RegistrationSubject")
+  decidedRegistrations RegistrationRequest[] @relation("RegistrationDecider")
+  prismGrants          PrismRepositoryGrant[]
+
+  createdAt DateTime  @default(now()) @map("created_at")
+  updatedAt DateTime  @updatedAt @map("updated_at")
+  deletedAt DateTime? @map("deleted_at")
+
+  @@map("users")
+  prismExecutorOf  PrismPrExecutor[] @relation("PrismExecutorUser")
+  prismExecutorSet PrismPrExecutor[] @relation("PrismExecutorAssigner")
+  prismNotes       PrismPrNote[]
+  prismMentions    PrismPrNoteMention[]
+  prismNotifications     PrismNotification[] @relation("PrismNotificationRecipient")
+  prismNotificationsSent PrismNotification[] @relation("PrismNotificationActor")
+}
+
+// ---------- Reporting star schema (PRD §10.1) ----------
+
+model JiraUser {
+  id            Int     @id @default(autoincrement())
+  appUserId     Int?    @map("app_user_id")
+  appUser       User?   @relation(fields: [appUserId], references: [id], onDelete: SetNull)
+  jiraAccountId String? @unique @map("jira_account_id")
+  name          String
+  email         String?
+  role          String?
+  level         String?
+  tribe         String?
+  squad         String?
+  isActive      Boolean @default(true) @map("is_active")
+
+  assignedIssues       JiraIssue[]                   @relation("IssueAssignee")
+  engineerIssues       JiraIssue[]                   @relation("IssueEngineer")
+  testerIssues         JiraIssue[]                   @relation("IssueTester")
+  ownedIssues          JiraIssue[]                   @relation("IssueOwner")
+  reportedIssues       JiraIssue[]                   @relation("IssueReporter")
+  leaveDays            PersonLeaveDay[]
+  calendar             PersonCalendar?
+  workloadProfile      WorkloadAnalysisProfile?
+  workloadRows         WorkloadAnalysisRow[]
+  workloadProjectHours WorkloadAnalysisProjectHour[]
+  /// Set when this account is merged into another person (see WorkloadPersonMerge).
+  mergedInto           WorkloadPersonMerge?  @relation("MergedAccount")
+  /// The accounts merged into this person.
+  mergedAccounts       WorkloadPersonMerge[] @relation("MergedPerson")
+  capacityMemberships  CapacityMembership[]
+  capacitySchedules    CapacitySchedule[]
+  capacityAdjustments  CapacityAdjustment[]
+
+  createdAt DateTime  @default(now()) @map("created_at")
+  updatedAt DateTime  @updatedAt @map("updated_at")
+  deletedAt DateTime? @map("deleted_at")
+
+  @@index([role, tribe, squad])
+  @@map("jira_users")
+}
+
+model PersonLeaveDay {
+  id         Int      @id @default(autoincrement())
+  jiraUserId Int      @map("jira_user_id")
+  jiraUser   JiraUser @relation(fields: [jiraUserId], references: [id], onDelete: Cascade)
+  onDate     DateTime @map("on_date") @db.Date
+  reason     String   @default("annual")
+  otherNote  String   @default("") @map("other_note")
+  createdAt  DateTime @default(now()) @map("created_at")
+
+  @@unique([jiraUserId, onDate])
+  @@index([onDate])
+  @@map("person_leave_days")
+}
+
+/// One person with two Jira accounts (e.g. an early one opened with a personal email): the Workload Analysis counts the alias account
+/// as the primary person. An account is merged into at most one person, and a person kept as primary is never itself an alias (enforced
+/// when saving). No FK on createdByUserId, like updatedByUserId: deleting an app user never touches the merge.
+model WorkloadPersonMerge {
+  id                Int      @id @default(autoincrement())
+  aliasJiraUserId   Int      @unique @map("alias_jira_user_id")
+  alias             JiraUser @relation("MergedAccount", fields: [aliasJiraUserId], references: [id], onDelete: Cascade)
+  primaryJiraUserId Int      @map("primary_jira_user_id")
+  primary           JiraUser @relation("MergedPerson", fields: [primaryJiraUserId], references: [id], onDelete: Cascade)
+  createdByUserId   Int?     @map("created_by_user_id")
+  createdAt         DateTime @default(now()) @map("created_at")
+
+  @@index([primaryJiraUserId])
+  @@map("workload_person_merges")
+}
+
+// Google Calendar "secret address in iCal format", one per person. The URL is a
+// bearer credential (anyone holding it can read the calendar), so it is stored
+// encrypted (secretBox) and never returned to a client. Feeds the Daily..Year
+// sections of Workload Analysis.
+model PersonCalendar {
+  id            Int       @id @default(autoincrement())
+  jiraUserId    Int       @unique @map("jira_user_id")
+  jiraUser      JiraUser  @relation(fields: [jiraUserId], references: [id], onDelete: Cascade)
+  icalUrl       String    @map("ical_url")
+  lastFetchedAt DateTime? @map("last_fetched_at")
+  lastError     String?   @map("last_error")
+  createdAt     DateTime  @default(now()) @map("created_at")
+  updatedAt     DateTime  @updatedAt @map("updated_at")
+
+  @@map("person_calendars")
+}
+
+// ---- Workload Analysis ("Analisa Beban Kerja") ----
+// One form per person. Typed/imported rows, per-epic project hours, and the
+// header + signatories live in real tables (not the settings JSON) so they can
+// be queried across people and are cleaned up with the Jira user.
+
+model WorkloadAnalysisProfile {
+  id              Int       @id @default(autoincrement())
+  jiraUserId      Int       @unique @map("jira_user_id")
+  jiraUser        JiraUser  @relation(fields: [jiraUserId], references: [id], onDelete: Cascade)
+  departemen      String    @default("")
+  jabatan         String    @default("")
+  level           String    @default("")
+  remark          String    @default("")
+  creator         String    @default("")
+  verifier        String    @default("")
+  approver        String    @default("")
+  /// The app user each signatory box belongs to. Only that user (or an admin) may
+  /// tick the box; the typed name above is display text and authorizes nothing.
+  /// Null = nobody is linked (admin-only). No FK, like updatedByUserId: deleting a user never touches the form.
+  creatorUserId   Int?      @map("creator_user_id")
+  verifierUserId  Int?      @map("verifier_user_id")
+  approverUserId  Int?      @map("approver_user_id")
+  useCalendar     Boolean   @default(false) @map("use_calendar")
+  /// Employment window, so a year they were not employed for can be left out.
+  firstJoin       DateTime? @map("first_join") @db.Date
+  resignDate      DateTime? @map("resign_date") @db.Date
+  /// Sign-off ticks, { creator|verifier|approver: { at: ISO time, by: app user name, byUserId?: app user id } }.
+  /// Written only by the ack endpoint, never by "Save details".
+  acks            Json      @default("{}")
+  /**
+   * app user who last saved; no FK so deleting that user never touches the form.
+   */
+  updatedByUserId Int?      @map("updated_by_user_id")
+  createdAt       DateTime  @default(now()) @map("created_at")
+  updatedAt       DateTime  @updatedAt @map("updated_at")
+
+  @@map("workload_analysis_profiles")
+}
+
+// Daily / Weekly / Monthly / Quarter / Semester / Year lines, in sheet order.
+// Per year: a person's meetings differ from one year to the next.
+model WorkloadAnalysisRow {
+  id              Int      @id @default(autoincrement())
+  jiraUserId      Int      @map("jira_user_id")
+  jiraUser        JiraUser @relation(fields: [jiraUserId], references: [id], onDelete: Cascade)
+  year            Int
+  sectionId       String   @map("section_id")
+  position        Int
+  text            String   @default("")
+  hour            Float?
+  remark          String   @default("")
+  /**
+   * "manual" (typed) or "calendar" (imported from Google Calendar).
+   */
+  source          String   @default("manual")
+  updatedByUserId Int?     @map("updated_by_user_id")
+  createdAt       DateTime @default(now()) @map("created_at")
+  updatedAt       DateTime @updatedAt @map("updated_at")
+
+  @@unique([jiraUserId, year, sectionId, position], map: "workload_analysis_rows_user_year_section_pos_key")
+  @@index([sectionId])
+  @@map("workload_analysis_rows")
+}
+
+// PROJECT BASIC: the hour override and remark a person typed for one epic in one year.
+model WorkloadAnalysisProjectHour {
+  id              Int      @id @default(autoincrement())
+  jiraUserId      Int      @map("jira_user_id")
+  jiraUser        JiraUser @relation(fields: [jiraUserId], references: [id], onDelete: Cascade)
+  year            Int
+  epicName        String   @map("epic_name")
+  hour            Float?
+  remark          String   @default("")
+  updatedByUserId Int?     @map("updated_by_user_id")
+  createdAt       DateTime @default(now()) @map("created_at")
+  updatedAt       DateTime @updatedAt @map("updated_at")
+
+  @@unique([jiraUserId, year, epicName])
+  @@index([year])
+  @@map("workload_analysis_project_hours")
+}
+
+model JiraProject {
+  id            Int         @id @default(autoincrement())
+  jiraProjectId String?     @unique @map("jira_project_id")
+  projectKey    String      @unique @map("project_key")
+  name          String
+  issues        JiraIssue[]
+  createdAt     DateTime    @default(now()) @map("created_at")
+  updatedAt     DateTime    @updatedAt @map("updated_at")
+  deletedAt     DateTime?   @map("deleted_at")
+
+  @@map("jira_projects")
+}
+
+model JiraIssueType {
+  id              Int         @id @default(autoincrement())
+  name            String      @unique
+  jiraReferenceId String?     @map("jira_reference_id")
+  issues          JiraIssue[]
+  createdAt       DateTime    @default(now()) @map("created_at")
+  updatedAt       DateTime    @updatedAt @map("updated_at")
+  deletedAt       DateTime?   @map("deleted_at")
+
+  @@index([jiraReferenceId])
+  @@map("jira_issue_types")
+}
+
+model JiraStatus {
+  id              Int         @id @default(autoincrement())
+  name            String      @unique
+  jiraReferenceId String?     @map("jira_reference_id")
+  // Jira status category key ("new" | "indeterminate" | "done"), populated by
+  // the status sync so database-mode classification can use it instead of
+  // falling back to name patterns (issue #9).
+  statusCategory  String?     @map("status_category")
+  issues          JiraIssue[]
+  createdAt       DateTime    @default(now()) @map("created_at")
+  updatedAt       DateTime    @updatedAt @map("updated_at")
+  deletedAt       DateTime?   @map("deleted_at")
+
+  @@index([jiraReferenceId])
+  @@map("jira_statuses")
+}
+
+model JiraPriority {
+  id        Int         @id @default(autoincrement())
+  name      String      @unique
+  issues    JiraIssue[]
+  createdAt DateTime    @default(now()) @map("created_at")
+  updatedAt DateTime    @updatedAt @map("updated_at")
+  deletedAt DateTime?   @map("deleted_at")
+
+  @@map("jira_priorities")
+}
+
+model JiraSeverity {
+  id        Int         @id @default(autoincrement())
+  name      String      @unique
+  issues    JiraIssue[]
+  createdAt DateTime    @default(now()) @map("created_at")
+  updatedAt DateTime    @updatedAt @map("updated_at")
+  deletedAt DateTime?   @map("deleted_at")
+
+  @@map("jira_severities")
+}
+
+model JiraService {
+  id        Int         @id @default(autoincrement())
+  name      String      @unique
+  issues    JiraIssue[]
+  createdAt DateTime    @default(now()) @map("created_at")
+  updatedAt DateTime    @updatedAt @map("updated_at")
+  deletedAt DateTime?   @map("deleted_at")
+
+  @@map("jira_services")
+}
+
+model JiraIssue {
+  id          Int       @id @default(autoincrement())
+  issueKey    String    @unique @map("issue_key")
+  summary     String?
+  createdDate DateTime? @map("created_date")
+
+  projectId   Int?           @map("project_id")
+  project     JiraProject?   @relation(fields: [projectId], references: [id], onDelete: SetNull)
+  issueTypeId Int?           @map("issue_type_id")
+  issueType   JiraIssueType? @relation(fields: [issueTypeId], references: [id], onDelete: SetNull)
+  statusId    Int?           @map("status_id")
+  status      JiraStatus?    @relation(fields: [statusId], references: [id], onDelete: SetNull)
+  priorityId  Int?           @map("priority_id")
+  priority    JiraPriority?  @relation(fields: [priorityId], references: [id], onDelete: SetNull)
+  severityId  Int?           @map("severity_id")
+  severity    JiraSeverity?  @relation(fields: [severityId], references: [id], onDelete: SetNull)
+  serviceId   Int?           @map("service_id")
+  service     JiraService?   @relation(fields: [serviceId], references: [id], onDelete: SetNull)
+
+  assigneeId Int?      @map("assignee_id")
+  assignee   JiraUser? @relation("IssueAssignee", fields: [assigneeId], references: [id], onDelete: SetNull)
+  engineerId Int?      @map("engineer_id")
+  engineer   JiraUser? @relation("IssueEngineer", fields: [engineerId], references: [id], onDelete: SetNull)
+  testerId   Int?      @map("tester_id")
+  tester     JiraUser? @relation("IssueTester", fields: [testerId], references: [id], onDelete: SetNull)
+  ownerId    Int?      @map("owner_id")
+  owner      JiraUser? @relation("IssueOwner", fields: [ownerId], references: [id], onDelete: SetNull)
+  // Bug/defect attribution reads the reporter. raw_history has always carried
+  // it; the star schema did not, so `database` mode reported every quality
+  // count as zero.
+  reporterId Int?      @map("reporter_id")
+  reporter   JiraUser? @relation("IssueReporter", fields: [reporterId], references: [id], onDelete: SetNull)
+
+  storyPoint                Float?    @map("story_point")
+  estimatedStoryPoint       Float?    @map("estimated_story_point")
+  inProgressDurationSeconds BigInt?   @map("in_progress_duration_seconds")
+  updatedDate               DateTime? @map("updated_date")
+  resolutionDate            DateTime? @map("resolution_date")
+  sprintCount               Int       @default(0) @map("sprint_count")
+
+  // Bug & Defects breakdowns (People page): epic/parent, and labels (AC split).
+  parentKey     String? @map("parent_key")
+  parentSummary String? @map("parent_summary")
+  parentType    String? @map("parent_type")
+  labels        String? // comma-separated Jira labels
+
+  // Plain-text Jira description (ADF flattened by the sync). NULL = not synced yet,
+  // "" = Jira has none. Kept off jira_table_history on purpose: it is large and would
+  // change the snapshot fingerprint, rewriting history for every issue.
+  description String?
+
+  // What JIRA says about the issue's existence (distinct from deletedAt, which means "archived: absent from raw history").
+  // jiraDeletedAt NULL = active; set only when a reconciliation confirmed the issue is gone from Jira, cleared if it returns.
+  jiraDeletedAt    DateTime? @map("jira_deleted_at")
+  jiraVerifiedAt   DateTime? @map("jira_verified_at") // last authoritative answer from Jira (exists or missing)
+  jiraMissingSince DateTime? @map("jira_missing_since") // first check that found it missing; confirmed by a later one
+  // Set when Jira answers this key with an issue under a DIFFERENT key (it was moved to another project). The row is then also flagged
+  // jira_deleted_at so every report that excludes deleted issues excludes it too; this column says why, and where the issue lives now.
+  jiraMovedToKey   String?   @map("jira_moved_to_key")
+
+  createdAt DateTime  @default(now()) @map("created_at")
+  updatedAt DateTime  @updatedAt @map("updated_at")
+  deletedAt DateTime? @map("deleted_at")
+
+  @@index([createdDate])
+  @@index([updatedDate, resolutionDate])
+  @@index([assigneeId, statusId])
+  @@index([engineerId, testerId, ownerId])
+  @@index([reporterId])
+  @@index([jiraDeletedAt])
+  @@index([jiraVerifiedAt, id])
+  @@map("jira_issues")
+}
+
+// ---------- Raw sync log (PRD §10.1 raw_history) ----------
+
+model JiraTableHistory {
+  id                 Int       @id @default(autoincrement())
+  issuekey           String
+  summary            String?
+  createdDate        DateTime? @map("created_date")
+  updatedDate        DateTime? @map("updated_date")
+  resolvedDate       DateTime? @map("resolved_date")
+  issuetype          String?
+  status             String?
+  statusCategory     String?   @map("status_category")
+  priority           String?
+  severity           String?
+  project            String?
+  service            String?
+  parent             String?
+  parentSummary      String?   @map("parent_summary")
+  parentType         String?   @map("parent_type")
+  labels             String? // comma-separated Jira labels
+  storyPoints        Float?    @map("story_points")
+  storyPointEstimate Float?    @map("story_point_estimate")
+  assignee           String?
+  engineerAssignee   String?   @map("engineer_assignee") // JSON blob
+  testerAssignee     String?   @map("tester_assignee")
+  owner              String?
+  reporter           String?
+  sprint             String?
+  sprintCountRaw     String?   @map("sprint_count_raw")
+  chartTimeInStatus  String?   @map("chart_time_in_status") // JSON or Jira-encoded string
+  actualStart        DateTime? @map("actual_start")
+  actualEnd          DateTime? @map("actual_end")
+  rawPayload         String?   @map("raw_payload")
+  syncedAt           DateTime  @default(now()) @map("synced_at")
+
+  @@index([issuekey, syncedAt])
+  // Support the windowed date-filter reads in issues.ts (created/updated/
+  // resolved) and pruneHistory's synced_at scan — mirrors the star-schema
+  // JiraIssue table's existing date indexes, which this table never got.
+  @@index([createdDate])
+  @@index([updatedDate, resolvedDate])
+  // Covers `SELECT MAX(id) ... GROUP BY issuekey` — the "latest snapshot per
+  // issue" subquery every history-mode read in issues.ts starts from. Without
+  // it that is a sequential scan of the whole (wide) table on every cache
+  // miss; with it the planner uses a GroupAggregate over an index-only scan
+  // and never touches the heap. Measured on 240k rows / 143 MB: ~16k buffers
+  // and ~80ms down to ~0.9k buffers and ~38ms.
+  @@index([issuekey, id])
+  @@map("jira_table_history")
+}
+
+// Jira issue-to-issue links (Blocks/Relates/Tests/etc), sync'd incrementally
+// alongside jira_table_history. Bare string keys (no FK), mirroring
+// JiraIssue/JiraTableHistory's parent_key/parent_summary — a linked issue may
+// be outside the current sync scope/project. Always stored with `fromKey` as
+// the outward ("blocker") side and `toKey` as the inward ("blocked") side, so
+// the same physical link is never stored twice regardless of which of its
+// two issues gets synced/re-synced first.
+model JiraIssueLink {
+  id           Int      @id @default(autoincrement())
+  fromKey      String   @map("from_key")
+  toKey        String   @map("to_key")
+  linkType     String   @map("link_type")
+  outwardLabel String   @map("outward_label")
+  inwardLabel  String   @map("inward_label")
+  syncedAt     DateTime @map("synced_at")
+  createdAt    DateTime @default(now()) @map("created_at")
+  updatedAt    DateTime @updatedAt @map("updated_at")
+
+  @@unique([fromKey, toKey, linkType])
+  @@index([fromKey])
+  @@index([toKey])
+  @@map("jira_issue_links")
+}
+
+// ---------- Squad roster (PRD §2.4 full-access pool, §6.3 division maps) ----------
+
+model SquadRosterMember {
+  id            Int      @id @default(autoincrement())
+  name          String
+  jiraAccountId String?  @map("jira_account_id")
+  email         String?
+  githubLogin   String?  @map("github_login")
+  githubUserId  String?  @map("github_user_id")
+  division      String // e.g. "QA", "Backend" — drives §6.3 QA membership
+  tribe         String?
+  squad         String?
+  createdAt     DateTime @default(now()) @map("created_at")
+  updatedAt     DateTime @updatedAt @map("updated_at")
+
+  @@unique([name, jiraAccountId])
+  @@map("squad_roster_members")
+}
+
+// ---------- Jira sprint and version metadata (Phase 3A) ----------
+// Additive and fed only when jira.capture_sprint_metadata is on (it is off by default). Nothing here replaces or alters an existing
+// table; jira_table_history and jira_issues are untouched. Rows are keyed by Jira's own ids. Timestamps are timestamptz (UTC).
+// "is_current" rows say what Jira reported at the latest capture; a pair that disappears is kept with left_seen_at set, which is the
+// time the capture noticed, not the time it happened (the history needed for that is Stage 3B). The CHECK on jira_sprints.state is
+// in the raw migration (the schema DSL cannot express it).
+
+model JiraSprint {
+  jiraSprintId Int       @id @map("jira_sprint_id")
+  boardId      Int?      @map("board_id")
+  name         String
+  state        String    @db.VarChar(10)
+  goal         String?
+  startAt      DateTime? @map("start_at") @db.Timestamptz(3)
+  endAt        DateTime? @map("end_at") @db.Timestamptz(3)
+  completeAt   DateTime? @map("complete_at") @db.Timestamptz(3)
+  firstSeenAt  DateTime  @default(now()) @map("first_seen_at") @db.Timestamptz(3)
+  lastSeenAt   DateTime  @default(now()) @map("last_seen_at") @db.Timestamptz(3)
+
+  issues JiraIssueSprint[]
+
+  @@index([state])
+  @@index([boardId])
+  @@index([startAt])
+  @@map("jira_sprints")
+}
+
+// Jira's own numeric issue id, which survives a move to another project (the key does not).
+model JiraIssueIdentity {
+  jiraIssueId BigInt   @id @map("jira_issue_id")
+  issueKey    String   @map("issue_key")
+  projectKey  String?  @map("project_key")
+  firstSeenAt DateTime @default(now()) @map("first_seen_at") @db.Timestamptz(3)
+  lastSeenAt  DateTime @default(now()) @map("last_seen_at") @db.Timestamptz(3)
+
+  sprints      JiraIssueSprint[]
+  versions     JiraIssueVersion[]
+  sprintEvents JiraIssueSprintEvent[]
+  fieldEvents  JiraIssueFieldEvent[]
+  coverage     JiraIssueHistoryCoverage?
+
+  @@index([issueKey])
+  @@index([projectKey])
+  @@map("jira_issue_identity")
+}
+
+model JiraIssueSprint {
+  jiraIssueId  BigInt    @map("jira_issue_id")
+  jiraSprintId Int       @map("jira_sprint_id")
+  isCurrent    Boolean   @default(true) @map("is_current")
+  firstSeenAt  DateTime  @default(now()) @map("first_seen_at") @db.Timestamptz(3)
+  lastSeenAt   DateTime  @default(now()) @map("last_seen_at") @db.Timestamptz(3)
+  leftSeenAt   DateTime? @map("left_seen_at") @db.Timestamptz(3)
+
+  issue  JiraIssueIdentity @relation(fields: [jiraIssueId], references: [jiraIssueId], onDelete: Cascade)
+  sprint JiraSprint        @relation(fields: [jiraSprintId], references: [jiraSprintId], onDelete: Cascade)
+
+  @@id([jiraIssueId, jiraSprintId])
+  @@index([jiraSprintId, isCurrent])
+  @@map("jira_issue_sprints")
+}
+
+model JiraVersion {
+  jiraVersionId Int       @id @map("jira_version_id")
+  jiraProjectId Int?      @map("jira_project_id")
+  projectKey    String    @map("project_key")
+  name          String
+  released      Boolean   @default(false)
+  archived      Boolean   @default(false)
+  startDate     DateTime? @map("start_date") @db.Date
+  releaseDate   DateTime? @map("release_date") @db.Date
+  firstSeenAt   DateTime  @default(now()) @map("first_seen_at") @db.Timestamptz(3)
+  lastSeenAt    DateTime  @default(now()) @map("last_seen_at") @db.Timestamptz(3)
+
+  issues     JiraIssueVersion[]
+  reportLink JiraVersionReportLink?
+
+  // Phase 6 quality data (additive)
+  qualityLinks           QualityReleaseLink[]
+  qualityClassifications QualityDefectClassification[]
+
+  @@index([projectKey])
+  @@index([jiraProjectId])
+  @@map("jira_versions")
+}
+
+model JiraIssueVersion {
+  jiraIssueId   BigInt    @map("jira_issue_id")
+  jiraVersionId Int       @map("jira_version_id")
+  isCurrent     Boolean   @default(true) @map("is_current")
+  firstSeenAt   DateTime  @default(now()) @map("first_seen_at") @db.Timestamptz(3)
+  lastSeenAt    DateTime  @default(now()) @map("last_seen_at") @db.Timestamptz(3)
+  leftSeenAt    DateTime? @map("left_seen_at") @db.Timestamptz(3)
+
+  issue   JiraIssueIdentity @relation(fields: [jiraIssueId], references: [jiraIssueId], onDelete: Cascade)
+  version JiraVersion       @relation(fields: [jiraVersionId], references: [jiraVersionId], onDelete: Cascade)
+
+  @@id([jiraIssueId, jiraVersionId])
+  @@index([jiraVersionId, isCurrent])
+  @@map("jira_issue_versions")
+}
+
+// ---------- Settings & audit ----------
+
+model Setting {
+  key       String   @id
+  value     String // JSON-encoded value
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  @@map("settings")
+}
+
+model AuditLog {
+  id           Int      @id @default(autoincrement())
+  userId       Int?     @map("user_id")
+  user         User?    @relation(fields: [userId], references: [id], onDelete: SetNull)
+  action       String
+  details      String? // JSON
+  // Security events carry category "security" plus the affected resource and redacted before/after
+  // (lib/audit/security.ts). Rows written before this column existed keep "general"; the security view
+  // also recognises them by action prefix, so history is neither rewritten nor split.
+  category     String   @default("general") @db.VarChar(24)
+  resourceType String?  @map("resource_type") @db.VarChar(40)
+  resourceId   String?  @map("resource_id") @db.VarChar(64)
+  beforeState  String?  @map("before_state") // JSON, already redacted
+  afterState   String?  @map("after_state") // JSON, already redacted
+  createdAt    DateTime @default(now()) @map("created_at")
+
+  @@index([action, createdAt])
+  @@index([category, createdAt])
+  @@map("audit_logs")
+}
+
+model UserActivity {
+  id               Int      @id @default(autoincrement())
+  userId           Int      @map("user_id")
+  user             User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  sessionId        String   @map("session_id") @db.Uuid
+  route            String   @db.VarChar(120)
+  targetJiraUserId Int?     @map("target_jira_user_id")
+  enteredAt        DateTime @map("entered_at")
+  durationMs       Int      @map("duration_ms")
+  createdAt        DateTime @default(now()) @map("created_at")
+
+  @@index([userId, createdAt])
+  @@index([createdAt])
+  @@map("user_activity")
+}
+
+model TestReport {
+  id               Int                     @id @default(autoincrement())
+  projectKey       String                  @default("") @map("project_key") @db.VarChar(20)
+  release          String                  @db.VarChar(120)
+  // Folders and filters on the documents list. Both optional: an older document has no year and no squad.
+  year             Int?
+  squad            String                  @default("") @db.VarChar(80)
+  sourceUrl        String?                 @map("source_url") @db.VarChar(500)
+  inScope          Json                    @default("[]") @map("in_scope")
+  outOfScope       Json                    @default("[]") @map("out_of_scope")
+  testTypes        Json                    @default("[]") @map("test_types")
+  effort           Json                    @default("[]")
+  effortNote       String?                 @map("effort_note") @db.Text
+  // Sections 3 to 12 of the report (deviations, evaluation, measures, risks, sign-off, ...) as one validated document; see
+  // lib/performance/testReportSections.ts. One column so adding a section never needs another migration.
+  report           Json                    @default("{}")
+  // Whether the release this report covers has shipped: the date it went (or goes) live, and a short checklist. Kept in their own
+  // columns, apart from `report`, so saving the editor can never overwrite a tick made from the read-only view.
+  releasedOn       DateTime?               @map("released_on") @db.Date
+  releaseChecklist Json                    @default("[]") @map("release_checklist")
+  createdAt        DateTime                @default(now()) @map("created_at")
+  updatedAt        DateTime                @updatedAt @map("updated_at")
+  versionLinks     JiraVersionReportLink[]
+
+  @@unique([projectKey, release])
+  @@map("test_reports")
+}
+
+// Per-run history for Jira sync (mirrors ScmSyncRun below) — records
+// start/finish/status/error for every full or incremental sync, so a
+// failed/timed-out run leaves a diagnosable trace instead of nothing (the
+// gap that made the 2026-08-19 "44 syncs/week" incident hard to
+// reconstruct). Also doubles as the concurrency lock: a DB-level partial
+// unique index on `status` where `status = 'running'` (migration
+// 20260825000003_jira_sync_run, not representable in the Prisma schema DSL)
+// rejects a second insert while one is in flight — cron, the local ticker,
+// and a manual admin trigger can't overlap. Replaces the single-row
+// JiraSyncLock mutex added earlier, which gave mutual exclusion but no
+// history.
+model JiraSyncRun {
+  id     Int    @id @default(autoincrement())
+  mode   String // full | incremental
+  scope  String // e.g. "created >= 2026-01-01" / "updated >= -75m"
+  status String // running | success | failed
+
+  startedAt  DateTime  @map("started_at")
+  finishedAt DateTime? @map("finished_at")
+  summary    String? // JSON
+  error      String?
+
+  createdAt DateTime @default(now()) @map("created_at")
+
+  @@index([status, startedAt])
+  @@map("jira_sync_runs")
+}
+
+// Per-send history for the two Google Chat digests (KPI + project status) —
+// mirrors JiraSyncRun/ScmSyncRun. Replaces the single overwritten
+// performance.digest(.project).last_send Setting row, which held only the
+// most recent attempt and lost every prior one, including failures. No
+// partial-unique-index mutex here (unlike JiraSyncRun): a digest send has no
+// "in flight" state worth guarding — it runs synchronously to completion or
+// throws, so nothing needs a concurrency lock.
+model DigestSendRun {
+  id      Int    @id @default(autoincrement())
+  digest  String // "kpi" | "project_status"
+  trigger String // "manual" | "cron"
+  status  String // "success" | "failed" | "skipped"
+
+  period     String? // Jakarta ISO week (kpi) or day/week id (project); null if unresolved before failure
+  httpStatus Int?    @map("http_status")
+  message    String
+
+  startedAt  DateTime @map("started_at")
+  finishedAt DateTime @map("finished_at")
+  createdAt  DateTime @default(now()) @map("created_at")
+
+  @@index([digest, startedAt])
+  @@index([digest, trigger, startedAt])
+  @@map("digest_send_runs")
+}
+
+// ---------- Source-control activity (GitHub) ----------
+
+model ScmRepository {
+  id            Int     @id @default(autoincrement())
+  provider      String // "github" — the only provider mapped to the roster
+  externalId    String  @map("external_id")
+  orgPath       String  @map("org_path")
+  fullName      String  @map("full_name")
+  webUrl        String? @map("web_url")
+  defaultBranch String? @map("default_branch")
+  isArchived    Boolean @default(false) @map("is_archived")
+
+  activities ScmActivity[]
+
+  // Phase 5 delivery data (additive; see docs/phase5/README.md)
+  deliveryMappings     DeliveryRepoMapping[]
+  deliveryPullRequests DeliveryPullRequest[]
+  deliveryCommits      DeliveryCommit[]
+  deliveryPipelineRuns DeliveryPipelineRun[]
+  deliveryDeployments  DeliveryDeployment[]
+  deliveryIncidents    DeliveryIncident[]
+  deliverySyncRuns     DeliverySyncRun[]
+
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  @@unique([provider, externalId])
+  @@index([provider, orgPath])
+  @@index([fullName])
+  @@map("scm_repositories")
+}
+
+model ScmActivity {
+  id Int @id @default(autoincrement())
+
+  provider     String // "github" — the only provider mapped to the roster
+  repositoryId Int?           @map("repository_id")
+  repository   ScmRepository? @relation(fields: [repositoryId], references: [id], onDelete: SetNull)
+
+  externalId String? @map("external_id")
+  kind       String // pr | mr | commit | issue | comment
+  state      String?
+  title      String?
+  url        String?
+
+  authorEmail  String? @map("author_email")
+  authorName   String? @map("author_name")
+  authorHandle String? @map("author_handle")
+
+  occurredAt DateTime @map("occurred_at")
+  metadata   String? // JSON blob
+
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  @@unique([provider, kind, externalId])
+  @@index([occurredAt])
+  @@index([provider, occurredAt])
+  @@index([kind, occurredAt])
+  @@index([authorEmail])
+  @@map("scm_activities")
+}
+
+// A DB-level partial unique index on `status` where `status = 'running'`
+// also lives on this table (migration 20260825000002_scm_sync_single_running)
+// so cron, the local ticker, and a manual sync trigger can't all mark a run
+// "running" at once — the second insert fails on the unique violation
+// instead of racing. Not representable in the Prisma schema DSL (partial
+// indexes aren't supported there), so it only exists in the raw migration.
+model ScmSyncRun {
+  id       Int    @id @default(autoincrement())
+  provider String // "github" — the only provider mapped to the roster
+  scope    String // org/group path
+  status   String // running | success | warning | failed
+
+  startedAt  DateTime  @map("started_at")
+  finishedAt DateTime? @map("finished_at")
+  summary    String? // JSON
+  error      String?
+
+  createdAt DateTime @default(now()) @map("created_at")
+
+  @@index([provider, startedAt])
+  @@index([scope, startedAt])
+  @@map("scm_sync_runs")
+}
+
+// ---------- Confluence activity (egress audit follow-up) ----------
+// Current state per page — "last-touched" semantics per
+// docs/superpowers/specs/2026-07-29-confluence-activity-metrics-design.md:
+// only the current creator and current last-updater/lastmodified matter, not
+// every edit, so this is an upserted snapshot (one row per page), not an
+// append-only log. Populated by the daily Confluence sync; Team/Trends/People
+// read this instead of live CQL on every cache miss.
+model ConfluencePageActivity {
+  id                   Int       @id @default(autoincrement())
+  pageId               String    @unique @map("page_id")
+  title                String?
+  webui                String? // relative to the /wiki context, e.g. "/spaces/ENG/pages/123"
+  creatorAccountId     String?   @map("creator_account_id")
+  pageCreatedAt        DateTime? @map("page_created_at")
+  lastUpdaterAccountId String?   @map("last_updater_account_id")
+  pageUpdatedAt        DateTime? @map("page_updated_at")
+
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  @@index([creatorAccountId, pageCreatedAt])
+  @@index([lastUpdaterAccountId, pageUpdatedAt])
+  @@map("confluence_page_activity")
+}
+
+// ---------- Legal policies & branding (auth foundation) ----------
+// Immutability of published versions and append-only acknowledgments are enforced by triggers in the
+// 20261105000000_auth_foundation migration, not only by the application.
+
+model LegalDocument {
+  id        Int      @id @default(autoincrement())
+  type      String   @unique @db.VarChar(24) // terms | privacy
+  createdAt DateTime @default(now()) @map("created_at")
+
+  versions LegalDocumentVersion[]
+
+  @@map("legal_documents")
+}
+
+model LegalDocumentVersion {
+  id            Int           @id @default(autoincrement())
+  documentId    Int           @map("document_id")
+  document      LegalDocument @relation(fields: [documentId], references: [id], onDelete: Restrict)
+  version       Int
+  status        String        @default("draft") @db.VarChar(16) // draft | published | withdrawn
+  title         String        @db.VarChar(200)
+  body          String
+  effectiveAt   DateTime?     @map("effective_at")
+  publishedAt   DateTime?     @map("published_at")
+  publishedBy   Int?          @map("published_by")
+  // Computed by the database when a draft is published; the application cannot supply it.
+  contentSha256 String?       @map("content_sha256") @db.Char(64)
+  withdrawnAt   DateTime?     @map("withdrawn_at")
+  createdBy     Int?          @map("created_by")
+  createdAt     DateTime      @default(now()) @map("created_at")
+
+  acknowledgments PolicyAcknowledgment[]
+
+  @@unique([documentId, version])
+  @@index([documentId, status, effectiveAt])
+  @@map("legal_document_versions")
+}
+
+model PolicyAcknowledgment {
+  id             Int                  @id @default(autoincrement())
+  userId         Int                  @map("user_id")
+  user           User                 @relation(fields: [userId], references: [id], onDelete: Restrict)
+  versionId      Int                  @map("version_id")
+  version        LegalDocumentVersion @relation(fields: [versionId], references: [id], onDelete: Restrict)
+  // terms_acceptance | privacy_notice_viewed | optional_consent:<key> — never merged into one flag.
+  kind           String               @db.VarChar(80)
+  source         String               @db.VarChar(24) // accept_page | invitation | registration
+  acknowledgedAt DateTime             @default(now()) @map("acknowledged_at")
+
+  @@unique([userId, versionId, kind])
+  @@index([versionId])
+  @@map("policy_acknowledgments")
+}
+
+// Bounded raster branding assets (validated by lib/branding/assets.ts before insert; the CHECKs are the backstop).
+model BrandAsset {
+  kind      String   @id @db.VarChar(24) // logo_light | logo_dark | favicon | login_background | login_mascot
+  mime      String   @db.VarChar(24)
+  width     Int
+  height    Int
+  byteSize  Int      @map("byte_size")
+  sha256    String   @db.Char(64)
+  data      Bytes
+  updatedBy Int?     @map("updated_by")
+  updatedAt DateTime @default(now()) @map("updated_at")
+
+  @@map("brand_assets")
+}
+
+// ---------- Server-side sessions & authentication throttling (auth phase 4a) ----------
+
+// One row per signed-in browser session; its id is the `jti` of the session cookie's JWT. The row is what idle and
+// absolute expiry, per-session revocation and recent-authentication are judged against. Timestamps are written by the
+// application (one clock), not by column defaults.
+model UserSession {
+  id         String    @id @db.Uuid
+  userId     Int       @map("user_id")
+  user       User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  createdAt  DateTime  @map("created_at")
+  lastSeenAt DateTime  @map("last_seen_at")
+  // Last time the user proved who they are again (password, later Google); trusted server-side state, never in the JWT.
+  reauthAt   DateTime? @map("reauth_at")
+  revokedAt  DateTime? @map("revoked_at")
+  authMethod String    @map("auth_method") @db.VarChar(16) // password | google
+
+  @@index([userId, revokedAt])
+  @@index([createdAt])
+  @@map("user_sessions")
+}
+
+// Fixed-window attempt counters for sign-in protection. The key is a SHA-256 of "<scope>:<subject>", so the table holds
+// no email addresses or IPs. Updated by one atomic statement; purged hourly.
+model AuthThrottle {
+  keyHash     String   @id @map("key_hash") @db.Char(64)
+  windowStart DateTime @map("window_start")
+  count       Int
+
+  @@index([windowStart])
+  @@map("auth_throttle")
+}
+
+// ---------- OpenID Connect flow state (auth phase 4c) ----------
+
+// One row per authorization request sent to the identity provider, from start to callback. Short-lived (the database caps it at
+// 15 minutes), single-use (consumed_at is set by one atomic UPDATE before anything is exchanged), and bound to the browser that
+// started it (binder_hash is the hash of a random value only that browser holds, in an HttpOnly cookie). The state is stored only
+// as a hash; the PKCE verifier only encrypted.
+model OidcFlow {
+  id                String    @id @db.Uuid
+  intent            String    @db.VarChar(16) // login | link | reauth | test (only "test" is accepted until the later steps)
+  stateHash         String    @unique @map("state_hash") @db.Char(64)
+  nonce             String    @db.VarChar(64)
+  codeVerifierEnc   String    @map("code_verifier_enc") @db.VarChar(512)
+  binderHash        String    @map("binder_hash") @db.Char(64)
+  // Hash of the provider configuration the request was made under: a callback under a different configuration is refused.
+  configFingerprint String    @map("config_fingerprint") @db.Char(64)
+  userId            Int?      @map("user_id")
+  user              User?     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  sessionId         String?   @map("session_id") @db.Uuid
+  // Where to send the browser afterwards. Chosen and validated by the server when the flow starts; never read from the callback.
+  nextPath          String    @map("next_path") @db.VarChar(200)
+  createdAt         DateTime  @map("created_at")
+  expiresAt         DateTime  @map("expires_at")
+  consumedAt        DateTime? @map("consumed_at")
+
+  @@index([expiresAt])
+  @@index([userId, consumedAt])
+  @@map("oidc_flows")
+}
+
+// ---------- External identities and link challenges (auth phase 4d) ----------
+
+// A user's external sign-in identity. The durable key is the provider's own subject identifier ("sub"), never the email, which
+// can change or be recycled. One identity per provider per user for now (the second unique index is what to drop to allow more).
+// A soft-deleted user keeps the row, so that subject cannot be quietly attached to someone else.
+model UserIdentity {
+  id          Int       @id @default(autoincrement())
+  userId      Int       @map("user_id")
+  user        User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  provider    String    @db.VarChar(16) // google
+  subject     String    @db.VarChar(255)
+  emailAtLink String    @map("email_at_link") @db.VarChar(320) // informational only; never used to find the account again
+  linkedAt    DateTime  @map("linked_at")
+  lastLoginAt DateTime? @map("last_login_at")
+
+  @@unique([provider, subject])
+  @@unique([userId, provider])
+  @@index([userId])
+  @@map("user_identities")
+}
+
+// Proof-of-ownership step for a Google sign-in whose email matches an existing account that has no identity yet. A matching email
+// is NEVER enough to link: the person must also prove they hold the account (its password). Short-lived, single-use, bound to the
+// browser by a cookie holding a secret of which only the hash is stored, and burned after a handful of wrong passwords.
+model LinkChallenge {
+  id           String    @id @db.Uuid
+  tokenHash    String    @unique @map("token_hash") @db.Char(64)
+  provider     String    @db.VarChar(16)
+  subject      String    @db.VarChar(255)
+  email        String    @db.VarChar(320)
+  hostedDomain String?   @map("hosted_domain") @db.VarChar(255)
+  userId       Int       @map("user_id")
+  user         User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  attempts     Int       @default(0)
+  createdAt    DateTime  @map("created_at")
+  expiresAt    DateTime  @map("expires_at")
+  consumedAt   DateTime? @map("consumed_at")
+
+  @@index([expiresAt])
+  @@index([userId])
+  @@map("link_challenges")
+}
+
+// ---------- Phase 3B: Jira changelog events (actual Jira event times, never sync-observation times) ----------
+
+/**
+ * One sprint added/removed event taken from an issue's Jira changelog. event_at is Jira's own history timestamp.
+ */
+model JiraIssueSprintEvent {
+  id           BigInt   @id @default(autoincrement())
+  jiraIssueId  BigInt   @map("jira_issue_id")
+  // Not a foreign key: an event can name a sprint this app never saw (deleted, or on a board it cannot read). It must still be kept.
+  jiraSprintId Int      @map("jira_sprint_id")
+  historyId    BigInt   @map("history_id")
+  action       String   @db.VarChar(7) // added | removed
+  eventAt      DateTime @map("event_at") @db.Timestamptz(3)
+  source       String   @db.VarChar(24) // changelog_endpoint | changelog_expand
+  capturedAt   DateTime @default(now()) @map("captured_at") @db.Timestamptz(3)
+
+  issue JiraIssueIdentity @relation(fields: [jiraIssueId], references: [jiraIssueId], onDelete: Cascade)
+
+  @@unique([jiraIssueId, historyId, jiraSprintId, action])
+  @@index([jiraSprintId, eventAt])
+  @@index([jiraIssueId, eventAt])
+  @@map("jira_issue_sprint_events")
+}
+
+/**
+ * One status, resolution or story-point change from the changelog, kept as Jira wrote it (from/to text).
+ */
+model JiraIssueFieldEvent {
+  id          BigInt   @id @default(autoincrement())
+  jiraIssueId BigInt   @map("jira_issue_id")
+  historyId   BigInt   @map("history_id")
+  itemIndex   Int      @map("item_index") @db.SmallInt
+  fieldKey    String   @map("field_key") @db.VarChar(24) // status | resolution | story_points | story_point_estimate
+  fromValue   String?  @map("from_value")
+  toValue     String?  @map("to_value")
+  eventAt     DateTime @map("event_at") @db.Timestamptz(3)
+  source      String   @db.VarChar(24)
+  capturedAt  DateTime @default(now()) @map("captured_at") @db.Timestamptz(3)
+
+  issue JiraIssueIdentity @relation(fields: [jiraIssueId], references: [jiraIssueId], onDelete: Cascade)
+
+  @@unique([jiraIssueId, historyId, itemIndex, fieldKey])
+  @@index([jiraIssueId, fieldKey, eventAt])
+  @@map("jira_issue_field_events")
+}
+
+/**
+ * How much of one issue's changelog was actually read. Analytics label every figure from this, never from assumption.
+ */
+model JiraIssueHistoryCoverage {
+  jiraIssueId      BigInt   @id @map("jira_issue_id")
+  status           String   @db.VarChar(12) // complete | partial | unavailable
+  historiesTotal   Int?     @map("histories_total")
+  historiesFetched Int      @map("histories_fetched")
+  source           String   @db.VarChar(24)
+  lastError        String?  @map("last_error")
+  capturedAt       DateTime @default(now()) @map("captured_at") @db.Timestamptz(3)
+
+  issue JiraIssueIdentity @relation(fields: [jiraIssueId], references: [jiraIssueId], onDelete: Cascade)
+
+  @@index([status])
+  @@map("jira_issue_history_coverage")
+}
+
+// ---------- Phase 3B-3: manual, resumable history backfill ----------
+
+/**
+ * One run of the manual changelog backfill. Never started by a deploy, a migration or a schedule.
+ */
+model JiraHistoryBackfillRun {
+  id              Int       @id @default(autoincrement())
+  mode            String    @db.VarChar(8) // dry_run | execute
+  status          String    @db.VarChar(12) // running | paused | stopped | completed | failed | dry_run_done
+  pauseReason     String?   @map("pause_reason") @db.VarChar(24)
+  scope           Json
+  requestBudget   Int       @map("request_budget")
+  timeBudgetSec   Int       @map("time_budget_sec")
+  checkpoint      Json? // { pageToken: string | null } committed only after a page is fully stored
+  stopRequested   String?   @map("stop_requested") @db.VarChar(5) // pause | stop
+  counters        Json      @default("{}")
+  lastError       String?   @map("last_error")
+  createdByUserId Int?      @map("created_by_user_id")
+  createdAt       DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  startedAt       DateTime? @map("started_at") @db.Timestamptz(3)
+  heartbeatAt     DateTime? @map("heartbeat_at") @db.Timestamptz(3)
+  finishedAt      DateTime? @map("finished_at") @db.Timestamptz(3)
+
+  @@index([status])
+  @@map("jira_history_backfill_runs")
+}
+
+// ---------- Phase 3D: explicit Jira version -> Test Completion Report mapping ----------
+
+/**
+ * An admin's explicit statement "this Jira version is covered by this Test Completion Report". Never inferred from names or dates.
+ */
+model JiraVersionReportLink {
+  id             Int      @id @default(autoincrement())
+  jiraVersionId  Int      @unique @map("jira_version_id")
+  testReportId   Int      @map("test_report_id")
+  linkedByUserId Int?     @map("linked_by_user_id")
+  linkedAt       DateTime @default(now()) @map("linked_at") @db.Timestamptz(3)
+
+  version JiraVersion @relation(fields: [jiraVersionId], references: [jiraVersionId], onDelete: Cascade)
+  report  TestReport  @relation(fields: [testReportId], references: [id], onDelete: Cascade)
+
+  @@index([testReportId])
+  @@map("jira_version_report_links")
+}
+
+// ---------- Phase 4A: capacity planning inputs ----------
+// Additive. Every table is effective-dated (valid_from / valid_to, dates only) so changing a membership or schedule closes one record and
+// opens another: past capacity is recomputed from the records in force on each past day and does not change. Every row carries a source label
+// ("manual", "roster", "csv", ...). Nothing here is inferred from Jira activity. The CHECK constraints are in the raw migration.
+// version is an optimistic-concurrency counter: an update must present the version it read.
+
+model CapacityMembership {
+  id              Int       @id @default(autoincrement())
+  jiraUserId      Int       @map("jira_user_id")
+  jiraUser        JiraUser  @relation(fields: [jiraUserId], references: [id], onDelete: Cascade)
+  squad           String    @db.VarChar(100)
+  /// Share of the person's time given to this squad, 1-100. A person's shares over all squads may not exceed 100 on any day.
+  allocationPct   Int       @map("allocation_pct")
+  validFrom       DateTime  @map("valid_from") @db.Date
+  validTo         DateTime? @map("valid_to") @db.Date
+  source          String    @default("manual") @db.VarChar(40)
+  note            String?   @db.VarChar(200)
+  version         Int       @default(1)
+  createdByUserId Int?      @map("created_by_user_id")
+  updatedByUserId Int?      @map("updated_by_user_id")
+  createdAt       DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt       DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  @@unique([jiraUserId, squad, validFrom])
+  @@index([squad, validFrom])
+  @@map("capacity_memberships")
+}
+
+model CapacitySchedule {
+  id              Int       @id @default(autoincrement())
+  jiraUserId      Int       @map("jira_user_id")
+  jiraUser        JiraUser  @relation(fields: [jiraUserId], references: [id], onDelete: Cascade)
+  hoursPerDay     Float     @map("hours_per_day")
+  /// ISO weekdays worked, 1 = Monday .. 7 = Sunday.
+  workDays        Int[]     @map("work_days")
+  /// Which holiday list applies (capacity_holidays.region, or "ID" for the Indonesian list in Settings). null = no holiday list.
+  holidayRegion   String?   @map("holiday_region") @db.VarChar(16)
+  validFrom       DateTime  @map("valid_from") @db.Date
+  validTo         DateTime? @map("valid_to") @db.Date
+  source          String    @default("manual") @db.VarChar(40)
+  version         Int       @default(1)
+  createdByUserId Int?      @map("created_by_user_id")
+  updatedByUserId Int?      @map("updated_by_user_id")
+  createdAt       DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt       DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  @@unique([jiraUserId, validFrom])
+  @@map("capacity_schedules")
+}
+
+model CapacityHoliday {
+  id        Int      @id @default(autoincrement())
+  region    String   @db.VarChar(16)
+  onDate    DateTime @map("on_date") @db.Date
+  name      String   @db.VarChar(120)
+  source    String   @default("manual") @db.VarChar(40)
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  @@unique([region, onDate])
+  @@map("capacity_holidays")
+}
+
+/// kind non_delivery: hours that are not delivery work (interviews, training). override: an authorised replacement for the computed delivery hours.
+/// planned: hours of work planned for the person (optionally on a squad/project). The override requires a written justification (CHECK).
+model CapacityAdjustment {
+  id              Int      @id @default(autoincrement())
+  jiraUserId      Int      @map("jira_user_id")
+  jiraUser        JiraUser @relation(fields: [jiraUserId], references: [id], onDelete: Cascade)
+  kind            String   @db.VarChar(16)
+  startDate       DateTime @map("start_date") @db.Date
+  endDate         DateTime @map("end_date") @db.Date
+  hours           Float
+  basis           String   @default("total") @db.VarChar(10)
+  squad           String?  @db.VarChar(100)
+  projectKey      String?  @map("project_key") @db.VarChar(20)
+  label           String?  @db.VarChar(100)
+  justification   String?  @db.VarChar(500)
+  source          String   @default("manual") @db.VarChar(40)
+  version         Int      @default(1)
+  createdByUserId Int?     @map("created_by_user_id")
+  updatedByUserId Int?     @map("updated_by_user_id")
+  createdAt       DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt       DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  @@index([jiraUserId, startDate])
+  @@index([squad, startDate])
+  @@map("capacity_adjustments")
+}
+
+/// A saved result of the capacity calculation for one squad and period, so history survives later schedule changes. Written only by an explicit
+/// authorised action (no job). Identical inputs give the identical inputs_hash, so saving twice is idempotent.
+model CapacitySnapshot {
+  id              Int      @id @default(autoincrement())
+  squad           String   @db.VarChar(100)
+  periodStart     DateTime @map("period_start") @db.Date
+  periodEnd       DateTime @map("period_end") @db.Date
+  inputsHash      String   @map("inputs_hash") @db.VarChar(64)
+  complete        Boolean
+  payload         Json
+  createdByUserId Int?     @map("created_by_user_id")
+  createdAt       DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  @@unique([squad, periodStart, periodEnd, inputsHash])
+  @@index([squad, periodStart])
+  @@map("capacity_snapshots")
+}
+
+// ---------- Phase 4C: saved what-if scenarios ----------
+// Only the LIST OF HYPOTHETICAL OPERATIONS is stored (ops) plus the target period; a scenario never changes any capacity record. Created by an explicit authorised action.
+
+model PlanningScenario {
+  id              Int      @id @default(autoincrement())
+  squad           String   @db.VarChar(100)
+  name            String   @db.VarChar(100)
+  target          Json
+  ops             Json
+  createdByUserId Int?     @map("created_by_user_id")
+  createdAt       DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  @@unique([squad, name])
+  @@index([squad])
+  @@map("planning_scenarios")
+}
+
+// ---------- Phase 4D: risk records ----------
+// One LIVE record per rule and scope (a partial unique index in the raw migration: status <> 'resolved'), so a condition that keeps being true is one
+// record updated in place, not a stream of duplicates. A resolved record is history; a later recurrence opens a new one. risk_events is the audit trail of
+// every transition and who made it (actor null = the evaluation itself). Rows are written only by an explicit, authorised "evaluate" action: no job runs.
+
+model RiskRecord {
+  id               Int       @id @default(autoincrement())
+  dedupeKey        String    @map("dedupe_key") @db.VarChar(200)
+  ruleId           String    @map("rule_id") @db.VarChar(40)
+  scopeType        String    @map("scope_type") @db.VarChar(16)
+  scopeName        String    @map("scope_name") @db.VarChar(100)
+  severity         String    @db.VarChar(16)
+  status           String    @default("open") @db.VarChar(16)
+  value            Float?
+  threshold        Float
+  unit             String    @db.VarChar(16)
+  explanation      String
+  evidence         Json
+  evaluationPeriod String    @map("evaluation_period") @db.VarChar(100)
+  dataAsOf         DateTime  @map("data_as_of") @db.Date
+  dataAgeHours     Float?    @map("data_age_hours")
+  recommendation   String
+  occurrences      Int       @default(1)
+  version          Int       @default(1)
+  dismissedReason  String?   @map("dismissed_reason") @db.VarChar(500)
+  handledByUserId  Int?      @map("handled_by_user_id")
+  handledAt        DateTime? @map("handled_at") @db.Timestamptz(3)
+  firstSeenAt      DateTime  @default(now()) @map("first_seen_at") @db.Timestamptz(3)
+  lastSeenAt       DateTime  @default(now()) @map("last_seen_at") @db.Timestamptz(3)
+  resolvedAt       DateTime? @map("resolved_at") @db.Timestamptz(3)
+
+  events RiskEvent[]
+
+  @@index([scopeName, status])
+  @@index([ruleId, status])
+  @@map("risk_records")
+}
+
+model RiskEvent {
+  id           Int        @id @default(autoincrement())
+  riskId       Int        @map("risk_id")
+  risk         RiskRecord @relation(fields: [riskId], references: [id], onDelete: Cascade)
+  at           DateTime   @default(now()) @db.Timestamptz(3)
+  actorUserId  Int?       @map("actor_user_id")
+  kind         String     @db.VarChar(24)
+  fromStatus   String?    @map("from_status") @db.VarChar(16)
+  toStatus     String?    @map("to_status") @db.VarChar(16)
+  fromSeverity String?    @map("from_severity") @db.VarChar(16)
+  toSeverity   String?    @map("to_severity") @db.VarChar(16)
+  note         String?    @db.VarChar(500)
+
+  @@index([riskId, at])
+  @@map("risk_events")
+}
+
+// =====================================================================================================================
+// Phase 5: Engineering Delivery Intelligence. Normalised delivery events with source provenance. Source event time
+// (…_at / occurred_at) is always kept apart from ingestion time (ingested_at); rows are upserted by stable external ids so a replay changes
+// nothing. Nothing here is ever deleted to recover from an ingestion failure.
+// =====================================================================================================================
+
+// Which squad owns a repository. Only an explicit, attributable mapping counts: an unmapped repository stays Unknown.
+model DeliveryRepoMapping {
+  id              Int           @id @default(autoincrement())
+  repositoryId    Int           @map("repository_id")
+  repository      ScmRepository @relation(fields: [repositoryId], references: [id], onDelete: Cascade)
+  squad           String        @db.VarChar(100)
+  effectiveFrom   DateTime      @map("effective_from") @db.Date
+  effectiveTo     DateTime?     @map("effective_to") @db.Date
+  createdByUserId Int?          @map("created_by_user_id")
+  createdAt       DateTime      @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  @@unique([repositoryId, squad, effectiveFrom])
+  @@index([squad])
+  @@map("delivery_repo_mappings")
+}
+
+model DeliveryPullRequest {
+  id              Int           @id @default(autoincrement())
+  repositoryId    Int           @map("repository_id")
+  repository      ScmRepository @relation(fields: [repositoryId], references: [id], onDelete: Cascade)
+  number          Int
+  externalId      String        @map("external_id") @db.VarChar(64)
+  title           String?       @db.VarChar(500)
+  authorHandle    String?       @map("author_handle") @db.VarChar(100)
+  state           String        @db.VarChar(12) // open | closed | merged
+  isDraft         Boolean?      @map("is_draft")
+  baseBranch      String?       @map("base_branch") @db.VarChar(200)
+  headSha         String?       @map("head_sha") @db.VarChar(64)
+  mergeCommitSha  String?       @map("merge_commit_sha") @db.VarChar(64)
+  additions       Int?
+  deletions       Int?
+  changedFiles    Int?          @map("changed_files")
+  createdAtSrc    DateTime      @map("created_at_src") @db.Timestamptz(3)
+  mergedAt        DateTime?     @map("merged_at") @db.Timestamptz(3)
+  closedAt        DateTime?     @map("closed_at") @db.Timestamptz(3)
+  sourceUpdatedAt DateTime      @map("source_updated_at") @db.Timestamptz(3)
+  // observed = read from the provider's own fields; reconstructed = rebuilt from other events.
+  evidence        String        @default("observed") @db.VarChar(16)
+  firstIngestedAt DateTime      @default(now()) @map("first_ingested_at") @db.Timestamptz(3)
+  ingestedAt      DateTime      @default(now()) @map("ingested_at") @db.Timestamptz(3)
+  lastRunId       Int?          @map("last_run_id")
+
+  events  DeliveryPrEvent[]
+  commits DeliveryPrCommit[]
+  issues  DeliveryIssueLink[]
+
+  @@unique([repositoryId, number])
+  @@index([repositoryId, createdAtSrc])
+  @@index([repositoryId, mergedAt])
+  @@index([state, createdAtSrc])
+  @@map("delivery_pull_requests")
+}
+
+// Lifecycle events of one PR. (pull_request_id, kind, external_id) is the replay key; opened/merged/closed use fixed external ids.
+model DeliveryPrEvent {
+  id            Int                 @id @default(autoincrement())
+  pullRequestId Int                 @map("pull_request_id")
+  pullRequest   DeliveryPullRequest @relation(fields: [pullRequestId], references: [id], onDelete: Cascade)
+  kind          String              @db.VarChar(24) // opened | ready_for_review | review_requested | review_submitted | commented | merged | closed | reopened
+  externalId    String              @map("external_id") @db.VarChar(100)
+  actorHandle   String?             @map("actor_handle") @db.VarChar(100)
+  actorIsBot    Boolean             @default(false) @map("actor_is_bot")
+  reviewState   String?             @map("review_state") @db.VarChar(24) // approved | changes_requested | commented | dismissed
+  occurredAt    DateTime            @map("occurred_at") @db.Timestamptz(3)
+  ingestedAt    DateTime            @default(now()) @map("ingested_at") @db.Timestamptz(3)
+
+  @@unique([pullRequestId, kind, externalId])
+  @@index([pullRequestId, occurredAt])
+  @@map("delivery_pr_events")
+}
+
+model DeliveryCommit {
+  id           Int           @id @default(autoincrement())
+  repositoryId Int           @map("repository_id")
+  repository   ScmRepository @relation(fields: [repositoryId], references: [id], onDelete: Cascade)
+  sha          String        @db.VarChar(64)
+  authoredAt   DateTime?     @map("authored_at") @db.Timestamptz(3)
+  committedAt  DateTime      @map("committed_at") @db.Timestamptz(3)
+  authorHandle String?       @map("author_handle") @db.VarChar(100)
+  subject      String?       @db.VarChar(300)
+  ingestedAt   DateTime      @default(now()) @map("ingested_at") @db.Timestamptz(3)
+
+  prLinks DeliveryPrCommit[]
+
+  @@unique([repositoryId, sha])
+  @@index([repositoryId, committedAt])
+  @@map("delivery_commits")
+}
+
+model DeliveryPrCommit {
+  pullRequestId Int                 @map("pull_request_id")
+  pullRequest   DeliveryPullRequest @relation(fields: [pullRequestId], references: [id], onDelete: Cascade)
+  commitId      Int                 @map("commit_id")
+  commit        DeliveryCommit      @relation(fields: [commitId], references: [id], onDelete: Cascade)
+
+  @@id([pullRequestId, commitId])
+  @@index([commitId])
+  @@map("delivery_pr_commits")
+}
+
+model DeliveryIssueLink {
+  id            Int                 @id @default(autoincrement())
+  pullRequestId Int                 @map("pull_request_id")
+  pullRequest   DeliveryPullRequest @relation(fields: [pullRequestId], references: [id], onDelete: Cascade)
+  issueKey      String              @map("issue_key") @db.VarChar(40)
+  // How the link was found: branch_name | title | commit_subject | explicit. A key that matches no known Jira issue is kept but flagged.
+  evidence      String              @db.VarChar(16)
+  jiraKnown     Boolean             @default(false) @map("jira_known")
+  createdAt     DateTime            @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  @@unique([pullRequestId, issueKey])
+  @@index([issueKey])
+  @@map("delivery_issue_links")
+}
+
+// One row per run ATTEMPT, so retries stay visible.
+model DeliveryPipelineRun {
+  id           Int           @id @default(autoincrement())
+  repositoryId Int           @map("repository_id")
+  repository   ScmRepository @relation(fields: [repositoryId], references: [id], onDelete: Cascade)
+  externalId   String        @map("external_id") @db.VarChar(64)
+  runAttempt   Int           @default(1) @map("run_attempt")
+  workflowName String?       @map("workflow_name") @db.VarChar(200)
+  event        String?       @db.VarChar(40)
+  branch       String?       @db.VarChar(200)
+  headSha      String?       @map("head_sha") @db.VarChar(64)
+  status       String        @db.VarChar(16) // queued | in_progress | completed
+  conclusion   String?       @db.VarChar(24) // success | failure | cancelled | skipped | timed_out | neutral | action_required | stale
+  createdAtSrc DateTime      @map("created_at_src") @db.Timestamptz(3)
+  startedAt    DateTime?     @map("started_at") @db.Timestamptz(3)
+  completedAt  DateTime?     @map("completed_at") @db.Timestamptz(3)
+  ingestedAt   DateTime      @default(now()) @map("ingested_at") @db.Timestamptz(3)
+
+  jobs DeliveryPipelineJob[]
+
+  @@unique([repositoryId, externalId, runAttempt])
+  @@index([repositoryId, createdAtSrc])
+  @@index([repositoryId, headSha])
+  @@map("delivery_pipeline_runs")
+}
+
+model DeliveryPipelineJob {
+  id           Int                 @id @default(autoincrement())
+  runId        Int                 @map("run_id")
+  run          DeliveryPipelineRun @relation(fields: [runId], references: [id], onDelete: Cascade)
+  externalId   String              @map("external_id") @db.VarChar(64)
+  name         String              @db.VarChar(200)
+  status       String              @db.VarChar(16)
+  conclusion   String?             @db.VarChar(24)
+  createdAtSrc DateTime?           @map("created_at_src") @db.Timestamptz(3)
+  startedAt    DateTime?           @map("started_at") @db.Timestamptz(3)
+  completedAt  DateTime?           @map("completed_at") @db.Timestamptz(3)
+
+  @@unique([runId, externalId])
+  @@map("delivery_pipeline_jobs")
+}
+
+// The environment is stored as the provider names it. Whether it counts as production is decided at read time from the delivery.environments
+// setting; with no setting every environment is Unknown, never assumed production.
+model DeliveryDeployment {
+  id                   Int           @id @default(autoincrement())
+  repositoryId         Int           @map("repository_id")
+  repository           ScmRepository @relation(fields: [repositoryId], references: [id], onDelete: Cascade)
+  provider             String        @db.VarChar(24)
+  externalId           String        @map("external_id") @db.VarChar(64)
+  environmentRaw       String        @map("environment_raw") @db.VarChar(120)
+  service              String?       @db.VarChar(120)
+  sha                  String        @db.VarChar(64)
+  ref                  String?       @db.VarChar(200)
+  createdAtSrc         DateTime      @map("created_at_src") @db.Timestamptz(3)
+  // Set only when the source says this deployment re-deployed an earlier one. Never guessed.
+  rollbackOfExternalId String?       @map("rollback_of_external_id") @db.VarChar(64)
+  ingestedAt           DateTime      @default(now()) @map("ingested_at") @db.Timestamptz(3)
+
+  statuses  DeliveryDeploymentStatus[]
+  commits   DeliveryDeploymentCommit[]
+  incidents DeliveryIncidentDeployment[]
+
+  @@unique([repositoryId, provider, externalId])
+  @@index([repositoryId, createdAtSrc])
+  @@index([environmentRaw, createdAtSrc])
+  @@map("delivery_deployments")
+}
+
+model DeliveryDeploymentStatus {
+  id           Int                @id @default(autoincrement())
+  deploymentId Int                @map("deployment_id")
+  deployment   DeliveryDeployment @relation(fields: [deploymentId], references: [id], onDelete: Cascade)
+  externalId   String             @map("external_id") @db.VarChar(64)
+  state        String             @db.VarChar(16) // queued | pending | in_progress | success | failure | error | inactive
+  occurredAt   DateTime           @map("occurred_at") @db.Timestamptz(3)
+  ingestedAt   DateTime           @default(now()) @map("ingested_at") @db.Timestamptz(3)
+
+  @@unique([deploymentId, externalId])
+  @@index([deploymentId, occurredAt])
+  @@map("delivery_deployment_statuses")
+}
+
+// Which commits a deployment carried, and how we know. direct_sha = the deployed sha itself; compare_range = commits between two
+// consecutive successful deployments of the same environment (reconstructed); explicit = stated by the source or an admin.
+model DeliveryDeploymentCommit {
+  deploymentId Int                @map("deployment_id")
+  deployment   DeliveryDeployment @relation(fields: [deploymentId], references: [id], onDelete: Cascade)
+  sha          String             @db.VarChar(64)
+  evidence     String             @db.VarChar(16)
+
+  @@id([deploymentId, sha])
+  @@index([sha])
+  @@map("delivery_deployment_commits")
+}
+
+model DeliveryIncident {
+  id           Int            @id @default(autoincrement())
+  source       String         @db.VarChar(40)
+  externalId   String         @map("external_id") @db.VarChar(100)
+  repositoryId Int?           @map("repository_id")
+  repository   ScmRepository? @relation(fields: [repositoryId], references: [id], onDelete: SetNull)
+  service      String?        @db.VarChar(120)
+  title        String?        @db.VarChar(300)
+  severity     String?        @db.VarChar(24)
+  status       String         @db.VarChar(16) // open | acknowledged | resolved
+  openedAt     DateTime       @map("opened_at") @db.Timestamptz(3)
+  resolvedAt   DateTime?      @map("resolved_at") @db.Timestamptz(3)
+  ingestedAt   DateTime       @default(now()) @map("ingested_at") @db.Timestamptz(3)
+
+  events      DeliveryIncidentEvent[]
+  deployments DeliveryIncidentDeployment[]
+
+  @@unique([source, externalId])
+  @@index([openedAt])
+  @@map("delivery_incidents")
+}
+
+model DeliveryIncidentEvent {
+  id         Int              @id @default(autoincrement())
+  incidentId Int              @map("incident_id")
+  incident   DeliveryIncident @relation(fields: [incidentId], references: [id], onDelete: Cascade)
+  externalId String           @map("external_id") @db.VarChar(100)
+  kind       String           @db.VarChar(24) // opened | acknowledged | severity_changed | mitigated | resolved | reopened
+  occurredAt DateTime         @map("occurred_at") @db.Timestamptz(3)
+  ingestedAt DateTime         @default(now()) @map("ingested_at") @db.Timestamptz(3)
+
+  @@unique([incidentId, kind, externalId])
+  @@index([incidentId, occurredAt])
+  @@map("delivery_incident_events")
+}
+
+// Deployment <-> incident. Only explicit evidence qualifies a deployment as having caused a failure; a time-window candidate is shown, never counted.
+model DeliveryIncidentDeployment {
+  incidentId      Int                @map("incident_id")
+  incident        DeliveryIncident   @relation(fields: [incidentId], references: [id], onDelete: Cascade)
+  deploymentId    Int                @map("deployment_id")
+  deployment      DeliveryDeployment @relation(fields: [deploymentId], references: [id], onDelete: Cascade)
+  evidence        String             @db.VarChar(24) // explicit_link | source_reference | time_window_candidate
+  qualifying      Boolean            @default(false)
+  linkedByUserId  Int?               @map("linked_by_user_id")
+  // A person-made link must say why (the supporting evidence) and when it was attributed; source-supplied links are exempt.
+  attributionNote String?            @map("attribution_note") @db.VarChar(500)
+  attributedAt    DateTime?          @map("attributed_at") @db.Timestamptz(3)
+  createdAt       DateTime           @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  @@id([incidentId, deploymentId])
+  @@index([deploymentId])
+  @@map("delivery_incident_deployments")
+}
+
+// One ingestion run (manual, bounded by a request budget). A partial unique index (migration) allows one running run per scope.
+model DeliverySyncRun {
+  id              Int            @id @default(autoincrement())
+  dataset         String         @db.VarChar(24) // pull_requests | commits | pipelines | deployments | incidents
+  repositoryId    Int?           @map("repository_id")
+  repository      ScmRepository? @relation(fields: [repositoryId], references: [id], onDelete: SetNull)
+  mode            String         @db.VarChar(12) // execute | dry_run
+  status          String         @db.VarChar(16) // running | completed | paused | failed | dry_run_done
+  windowFrom      DateTime       @map("window_from") @db.Timestamptz(3)
+  windowTo        DateTime       @map("window_to") @db.Timestamptz(3)
+  requestBudget   Int            @map("request_budget")
+  checkpoint      Json?
+  counters        Json           @default("{}")
+  lastError       String?        @map("last_error") @db.VarChar(500)
+  createdByUserId Int?           @map("created_by_user_id")
+  startedAt       DateTime       @default(now()) @map("started_at") @db.Timestamptz(3)
+  heartbeatAt     DateTime       @default(now()) @map("heartbeat_at") @db.Timestamptz(3)
+  finishedAt      DateTime?      @map("finished_at") @db.Timestamptz(3)
+
+  @@index([dataset, startedAt])
+  @@map("delivery_sync_runs")
+}
+
+// What each dataset covers per scope. A metric may only claim what coverage supports; no row means Unknown, not empty.
+model DeliverySourceCoverage {
+  id            Int       @id @default(autoincrement())
+  scopeKey      String    @map("scope_key") @db.VarChar(80) // repo:<id> | source:<name>
+  dataset       String    @db.VarChar(24)
+  status        String    @db.VarChar(16) // complete | partial | failed | unavailable
+  coveredFrom   DateTime? @map("covered_from") @db.Timestamptz(3)
+  coveredTo     DateTime? @map("covered_to") @db.Timestamptz(3)
+  lastSuccessAt DateTime? @map("last_success_at") @db.Timestamptz(3)
+  lastAttemptAt DateTime? @map("last_attempt_at") @db.Timestamptz(3)
+  itemCount     Int       @default(0) @map("item_count")
+  note          String?   @db.VarChar(300)
+
+  @@unique([scopeKey, dataset])
+  @@map("delivery_source_coverage")
+}
+
+// =====================================================================================================================
+// Phase 6: Quality Engineering Intelligence. Evidence about testing and defects, built from what the application already stores (Jira issues and
+// links, field history, fix versions, Test Completion Reports) plus an integration-ready contract for per-test results, which no source supplies yet.
+// Source time is kept apart from ingestion time; rows are upserted by stable keys; nothing is rewritten from a current Jira status.
+// =====================================================================================================================
+
+// What an administrator says each Jira issue type, link type, severity, or label MEANS for quality purposes. Nothing is assumed from a name:
+// with no rows every dependent metric is Unavailable.
+model QualitySourceMapping {
+  id              Int      @id @default(autoincrement())
+  kind            String   @db.VarChar(32) // requirement_type | test_type | test_execution_type | defect_type | release_tracker_type | link_tests | link_defect_found | link_incident | severity_critical | label_production_impact | label_known_accepted
+  value           String   @db.VarChar(120)
+  createdByUserId Int?     @map("created_by_user_id")
+  createdAt       DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  @@unique([kind, value])
+  @@map("quality_source_mappings")
+}
+
+// One piece of test evidence attached to a subject issue (a requirement or a change): which test or test-execution issue, how it was linked and
+// what state it was seen in. executed_at is set once, from the source, and never cleared.
+model QualityEvidenceRef {
+  id           Int       @id @default(autoincrement())
+  subjectKey   String    @map("subject_key") @db.VarChar(40)
+  sourceKey    String    @map("source_key") @db.VarChar(40)
+  evidenceKind String    @map("evidence_kind") @db.VarChar(16) // test_execution | test_case
+  linkType     String    @map("link_type") @db.VarChar(80)
+  state        String    @db.VarChar(12) // planned | executed | cancelled | unknown (as last seen)
+  executedAt   DateTime? @map("executed_at") @db.Timestamptz(3)
+  firstSeenAt  DateTime  @default(now()) @map("first_seen_at") @db.Timestamptz(3)
+  lastSeenAt   DateTime  @default(now()) @map("last_seen_at") @db.Timestamptz(3)
+  lastRunId    Int?      @map("last_run_id")
+
+  @@unique([sourceKey, subjectKey, evidenceKind])
+  @@index([subjectKey])
+  @@index([executedAt])
+  @@map("quality_evidence_refs")
+}
+
+// A dated count of planned/executed/passed/failed/blocked/skipped tests for one scope, with the evidence class. Every count is nullable: null means
+// the source did not say (Unknown), never zero. Rows are append-only (see the trigger in the migration); a later report adds a later row.
+model QualityExecutionSnapshot {
+  id         Int      @id @default(autoincrement())
+  scopeKind  String   @map("scope_kind") @db.VarChar(16) // test_report | external_run
+  scopeRef   String   @map("scope_ref") @db.VarChar(80)
+  testType   String   @default("") @map("test_type") @db.VarChar(40) // regression | functional | ... | "" when not split
+  takenAt    DateTime @map("taken_at") @db.Date
+  planned    Int?
+  executed   Int?
+  passed     Int?
+  failed     Int?
+  blocked    Int?
+  skipped    Int?
+  evidence   String   @db.VarChar(16) // reported (typed into a report by a person) | observed (read from a test tool)
+  source     String   @db.VarChar(40)
+  ingestedAt DateTime @default(now()) @map("ingested_at") @db.Timestamptz(3)
+
+  @@unique([scopeKind, scopeRef, testType, takenAt])
+  @@index([scopeKind, scopeRef])
+  @@map("quality_execution_snapshots")
+}
+
+// Which test executions and defects belong to a release, and how we know (a fix version, a link, or an explicit statement).
+model QualityReleaseLink {
+  id               Int         @id @default(autoincrement())
+  releaseVersionId Int         @map("release_version_id")
+  release          JiraVersion @relation(fields: [releaseVersionId], references: [jiraVersionId], onDelete: Cascade)
+  refKind          String      @map("ref_kind") @db.VarChar(16) // test_execution | defect
+  refKey           String      @map("ref_key") @db.VarChar(40)
+  evidence         String      @db.VarChar(16) // fix_version | link | explicit
+  createdByUserId  Int?        @map("created_by_user_id")
+  createdAt        DateTime    @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  @@unique([releaseVersionId, refKind, refKey])
+  @@index([refKey])
+  @@map("quality_release_links")
+}
+
+// A person's classification of one defect. History is kept: a new classification supersedes the previous one (superseded_at), it never overwrites it.
+// A confirmed production escape needs confirmed production impact, a release, a person and written evidence (CHECK below).
+model QualityDefectClassification {
+  id               Int          @id @default(autoincrement())
+  defectKey        String       @map("defect_key") @db.VarChar(40)
+  stage            String       @db.VarChar(20) // pre_release | known_accepted | post_release | production_escape
+  productionImpact String       @map("production_impact") @db.VarChar(12) // confirmed | none | unknown
+  releaseVersionId Int?         @map("release_version_id")
+  release          JiraVersion? @relation(fields: [releaseVersionId], references: [jiraVersionId], onDelete: SetNull)
+  basis            String       @db.VarChar(500)
+  decidedByUserId  Int          @map("decided_by_user_id")
+  decidedAt        DateTime     @default(now()) @map("decided_at") @db.Timestamptz(3)
+  supersededAt     DateTime?    @map("superseded_at") @db.Timestamptz(3)
+
+  @@index([defectKey])
+  @@index([stage])
+  @@map("quality_defect_classifications")
+}
+
+// Append-only KPI snapshots so a release's published quality picture never changes when Jira changes later. Same inputs => the same row (unique hash).
+model QualityMetricSnapshot {
+  id            Int       @id @default(autoincrement())
+  scopeKind     String    @map("scope_kind") @db.VarChar(16) // release | project | squad
+  scopeRef      String    @map("scope_ref") @db.VarChar(100)
+  metric        String    @db.VarChar(40)
+  periodFrom    DateTime? @map("period_from") @db.Date
+  periodTo      DateTime? @map("period_to") @db.Date
+  value         Json
+  evidence      String    @db.VarChar(16)
+  inputsHash    String    @map("inputs_hash") @db.VarChar(64)
+  takenAt       DateTime  @default(now()) @map("taken_at") @db.Timestamptz(3)
+  takenByUserId Int?      @map("taken_by_user_id")
+
+  @@unique([scopeKind, scopeRef, metric, inputsHash])
+  @@index([scopeKind, scopeRef, takenAt])
+  @@map("quality_metric_snapshots")
+}
+
+// One manual, bounded evidence-materialisation run. A partial unique index (migration) allows one running run per dataset.
+model QualitySyncRun {
+  id              Int       @id @default(autoincrement())
+  dataset         String    @db.VarChar(24) // evidence_refs | execution_snapshots
+  mode            String    @db.VarChar(12) // execute | dry_run
+  status          String    @db.VarChar(16) // running | completed | paused | failed | dry_run_done
+  rowBudget       Int       @map("row_budget")
+  checkpoint      Json?
+  counters        Json      @default("{}")
+  lastError       String?   @map("last_error") @db.VarChar(500)
+  createdByUserId Int?      @map("created_by_user_id")
+  startedAt       DateTime  @default(now()) @map("started_at") @db.Timestamptz(3)
+  heartbeatAt     DateTime  @default(now()) @map("heartbeat_at") @db.Timestamptz(3)
+  finishedAt      DateTime? @map("finished_at") @db.Timestamptz(3)
+
+  @@index([dataset, startedAt])
+  @@map("quality_sync_runs")
+}
+
+// What each dataset covers. No row = Unknown. test_results is always `unavailable` until an adapter supplies per-test results.
+model QualitySourceCoverage {
+  id            Int       @id @default(autoincrement())
+  scopeKey      String    @map("scope_key") @db.VarChar(60) // global | project:<KEY>
+  dataset       String    @db.VarChar(24) // jira_links | test_executions | defects | history | test_reports | test_results
+  status        String    @db.VarChar(16) // complete | partial | failed | unavailable
+  coveredFrom   DateTime? @map("covered_from") @db.Timestamptz(3)
+  coveredTo     DateTime? @map("covered_to") @db.Timestamptz(3)
+  lastSuccessAt DateTime? @map("last_success_at") @db.Timestamptz(3)
+  lastAttemptAt DateTime? @map("last_attempt_at") @db.Timestamptz(3)
+  itemCount     Int       @default(0) @map("item_count")
+  note          String?   @db.VarChar(300)
+
+  @@unique([scopeKey, dataset])
+  @@map("quality_source_coverage")
+}
+
+// A role. The four built-ins (admin, manager, supervisor, user) keep exactly the behaviour they always had. A custom role (leads, guest, ...) behaves like its
+// base_role for capabilities and data visibility; the pages it may open are the intersection of what that base role can open and its role_page_access rows.
+model Role {
+  key             String           @id @db.VarChar(40)
+  label           String           @db.VarChar(60)
+  baseRole        String           @map("base_role") @db.VarChar(16) // admin | manager | supervisor | user; custom roles are never admin
+  builtin         Boolean          @default(false)
+  createdByUserId Int?             @map("created_by_user_id")
+  createdAt       DateTime         @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt       DateTime         @default(now()) @map("updated_at") @db.Timestamptz(3)
+  pages           RolePageAccess[]
+  users           User[]
+
+  @@map("roles")
+}
+
+// Explicit page access per role (page_id = a feature id from lib/features.ts). No row = allowed for a built-in role, denied for a custom role.
+model RolePageAccess {
+  roleKey String  @map("role_key") @db.VarChar(40)
+  pageId  String  @map("page_id") @db.VarChar(60)
+  allowed Boolean
+  role    Role    @relation(fields: [roleKey], references: [key], onDelete: Cascade, onUpdate: Cascade)
+
+  @@id([roleKey, pageId])
+  @@map("role_page_access")
+}
+
+// ---------- PRISM: GitHub App integration foundation (Phase A, read-only) ----------
+// The GitHub App installation this deployment trusts. Ids are GitHub's numeric ids (BigInt; shown to clients as strings).
+model PrismInstallation {
+  id                  Int       @id @default(autoincrement())
+  githubId            BigInt    @unique @map("github_id")
+  accountLogin        String    @map("account_login") @db.VarChar(100)
+  accountType         String    @map("account_type") @db.VarChar(16) // Organization | User
+  status              String    @default("active") @db.VarChar(16) // active | suspended | uninstalled
+  repositorySelection String    @default("selected") @map("repository_selection") @db.VarChar(16) // selected | all
+  // The permissions GitHub reports for this installation (name -> level), JSON. Compared with the expected set by the health check.
+  permissions         String?
+  lastCheckedAt       DateTime? @map("last_checked_at") @db.Timestamptz(3)
+  lastOkAt            DateTime? @map("last_ok_at") @db.Timestamptz(3)
+  lastErrorCode       String?   @map("last_error_code") @db.VarChar(40)
+  lastReconciledAt    DateTime? @map("last_reconciled_at") @db.Timestamptz(3)
+  createdAt           DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt           DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  repositories PrismRepository[]
+
+  @@map("prism_installations")
+}
+
+// A repository the installation can reach. discovered = seen, grants nothing. onboarded = an administrator chose it. disabled = turned off by an
+// administrator. removed = GitHub no longer lists it for the installation. Only onboarded repositories can ever be read through PRISM.
+model PrismRepository {
+  id                Int               @id @default(autoincrement())
+  githubId          BigInt            @unique @map("github_id")
+  installationId    Int               @map("installation_id")
+  installation      PrismInstallation @relation(fields: [installationId], references: [id], onDelete: Cascade)
+  fullName          String            @map("full_name") @db.VarChar(200)
+  isPrivate         Boolean           @default(true) @map("is_private")
+  isArchived        Boolean           @default(false) @map("is_archived")
+  defaultBranch     String?           @map("default_branch") @db.VarChar(200)
+  status            String            @default("discovered") @db.VarChar(16) // discovered | onboarded | disabled | removed
+  onboardedByUserId Int?              @map("onboarded_by_user_id")
+  onboardedAt       DateTime?         @map("onboarded_at") @db.Timestamptz(3)
+  // Set when the repository became disabled or removed, cleared when it is onboarded again. Pull request data is purged 30 days after it.
+  inaccessibleSince DateTime?         @map("inaccessible_since") @db.Timestamptz(3)
+  lastSeenAt        DateTime          @default(now()) @map("last_seen_at") @db.Timestamptz(3)
+  createdAt         DateTime          @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt         DateTime          @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  grants        PrismRepositoryGrant[]
+  pullRequests  PrismPullRequest[]
+  checks        PrismCheck[]
+  syncState     PrismSyncState?
+  syncRuns      PrismSyncRun[]
+  syncQueue     PrismSyncQueueItem[]
+
+  @@index([installationId, status])
+  @@map("prism_repositories")
+}
+
+// Repository-scoped access for one person. A DB-level partial unique index (user_id, repository_id) WHERE revoked_at IS NULL also lives on this
+// table (raw migration SQL; the Prisma DSL cannot express partial indexes), so a person has at most one active grant per repository.
+// Effective access also needs the global capability (prism_access, plus prism_comment for commenting): neither replaces the other.
+model PrismRepositoryGrant {
+  id               Int             @id @default(autoincrement())
+  userId           Int             @map("user_id")
+  user             User            @relation(fields: [userId], references: [id], onDelete: Cascade)
+  repositoryId     Int             @map("repository_id")
+  repository       PrismRepository @relation(fields: [repositoryId], references: [id], onDelete: Cascade)
+  level            String          @db.VarChar(12) // viewer | commenter
+  grantedByUserId  Int?            @map("granted_by_user_id")
+  grantedAt        DateTime        @default(now()) @map("granted_at") @db.Timestamptz(3)
+  revokedAt        DateTime?       @map("revoked_at") @db.Timestamptz(3)
+  revokedByUserId  Int?            @map("revoked_by_user_id")
+
+  @@index([userId, revokedAt])
+  @@index([repositoryId, revokedAt])
+  @@map("prism_repository_grants")
+}
+
+// Durable inbox of accepted GitHub webhook deliveries. A row is written (and committed) BEFORE the request is acknowledged. Only a minimised
+// payload is kept (the fields the handlers need), never the raw body; payload_sha256 is the hash of the raw body that was verified.
+// Processing is leased: a worker claims a row by setting status=processing with a lease_token and lease_expires_at; a row whose lease has
+// lapsed (the worker died) is claimable again. The unique delivery_id makes redelivery and replay idempotent.
+model PrismWebhookDelivery {
+  id                  Int       @id @default(autoincrement())
+  deliveryId          String    @unique @map("delivery_id") @db.VarChar(64)
+  event               String    @db.VarChar(60)
+  action              String?   @db.VarChar(60)
+  installationGithubId BigInt?  @map("installation_github_id")
+  payload             String // JSON, minimised
+  payloadSha256       String    @map("payload_sha256") @db.VarChar(64)
+  status              String    @default("received") @db.VarChar(12) // received | processing | done | failed
+  attempts            Int       @default(0)
+  leaseToken          String?   @map("lease_token") @db.VarChar(36)
+  leaseExpiresAt      DateTime? @map("lease_expires_at") @db.Timestamptz(3)
+  lastError           String?   @map("last_error") @db.VarChar(200)
+  receivedAt          DateTime  @default(now()) @map("received_at") @db.Timestamptz(3)
+  processedAt         DateTime? @map("processed_at") @db.Timestamptz(3)
+
+  @@index([status, receivedAt])
+  @@index([status, leaseExpiresAt])
+  @@map("prism_webhook_deliveries")
+}
+
+// ---------- PRISM Phase B: pull request data synchronised from GitHub (read-only) ----------
+// GitHub is the source of truth. Every row below is a copy that sync overwrites; nothing here is ever written back to GitHub. Rows belong to a
+// PrismRepository and are only ever READ through that repository's grants. Diffs, patches, commit lists and file contents are NOT stored (fetched
+// on demand). Deliberately separate from the Delivery module's squad-scoped, token-based delivery_* tables.
+model PrismPullRequest {
+  id                   Int       @id @default(autoincrement())
+  repositoryId         Int       @map("repository_id")
+  repository           PrismRepository @relation(fields: [repositoryId], references: [id], onDelete: Cascade)
+  number               Int
+  githubId             BigInt    @map("github_id")
+  nodeId               String?   @map("node_id") @db.VarChar(64)
+  title                String    @db.VarChar(500)
+  state                String    @db.VarChar(8) // open | closed | merged
+  isDraft              Boolean   @default(false) @map("is_draft")
+  url                  String?   @db.VarChar(300)
+  body                 String?   // the PR description as written on GitHub (Markdown), at most 65,536 characters
+  authorLogin          String?   @map("author_login") @db.VarChar(100)
+  authorKey            String?   @map("author_key") @db.VarChar(100) // lower-cased login, for case-insensitive matching
+  authorGithubId       BigInt?   @map("author_github_id")
+  authorType           String?   @map("author_type") @db.VarChar(16)
+  baseRef              String?   @map("base_ref") @db.VarChar(255)
+  headRef              String?   @map("head_ref") @db.VarChar(255)
+  headSha              String?   @map("head_sha") @db.VarChar(64)
+  headRepoFullName     String?   @map("head_repo_full_name") @db.VarChar(200) // differs from the base repository for a fork
+  additions            Int?
+  deletions            Int?
+  changedFiles         Int?      @map("changed_files")
+  commitCount          Int?      @map("commit_count")
+  commentCount         Int?      @map("comment_count") // conversation comments, as GitHub counts them
+  reviewDecision       String?   @map("review_decision") @db.VarChar(24) // GitHub's own: APPROVED | CHANGES_REQUESTED | REVIEW_REQUIRED, null when GitHub gives none
+  // PRISM's own reading of the reviews we hold (newest decisive review per reviewer): approved | changes_requested | commented | none. Stored so the
+  // list can filter and sort on it; recomputed whenever the reviews are written. It is what the reviewers did, not whether branch rules are met.
+  reviewState          String    @default("none") @map("review_state") @db.VarChar(20)
+  milestoneTitle       String?   @map("milestone_title") @db.VarChar(255)
+  milestoneNumber      Int?      @map("milestone_number")
+  mergedByLogin        String?   @map("merged_by_login") @db.VarChar(100)
+  checkState           String?   @map("check_state") @db.VarChar(16) // GitHub's rollup of the head commit: success | failure | pending | error | expected | none
+  checkTotal           Int?      @map("check_total")
+  checkPartial       Boolean   @default(false) @map("check_partial") // more checks exist than were read
+  createdAtSrc         DateTime  @map("created_at_src") @db.Timestamptz(3)
+  updatedAtSrc         DateTime  @map("updated_at_src") @db.Timestamptz(3)
+  closedAt             DateTime? @map("closed_at") @db.Timestamptz(3)
+  mergedAt             DateTime? @map("merged_at") @db.Timestamptz(3)
+  // Freshness: when this row was last refreshed from GitHub, and when its conversation (comments, review comments) last was.
+  syncedAt             DateTime  @default(now()) @map("synced_at") @db.Timestamptz(3)
+  conversationSyncedAt DateTime? @map("conversation_synced_at") @db.Timestamptz(3)
+  createdAt            DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  labels   PrismPrLabel[]
+  people   PrismPrPerson[]
+  reviews  PrismPrReview[]
+  comments PrismPrComment[]
+  executor PrismPrExecutor?
+  notes    PrismPrNote[]
+  notifications PrismNotification[]
+
+  @@unique([repositoryId, number])
+  @@index([repositoryId, state, updatedAtSrc])
+  @@index([repositoryId, headSha])
+  @@index([repositoryId, state, reviewState])
+  @@index([authorGithubId])
+  @@index([authorKey])
+  @@map("prism_pull_requests")
+}
+
+model PrismPrLabel {
+  id            Int              @id @default(autoincrement())
+  pullRequestId Int              @map("pull_request_id")
+  pullRequest   PrismPullRequest @relation(fields: [pullRequestId], references: [id], onDelete: Cascade)
+  name          String           @db.VarChar(100)
+  color         String?          @db.VarChar(8)
+
+  @@unique([pullRequestId, name])
+  @@index([name])
+  @@map("prism_pr_labels")
+}
+
+// Assignees, requested reviewers (people) and requested review teams of a pull request. `loginKey` is the lower-cased login (or team slug).
+model PrismPrPerson {
+  id            Int              @id @default(autoincrement())
+  pullRequestId Int              @map("pull_request_id")
+  pullRequest   PrismPullRequest @relation(fields: [pullRequestId], references: [id], onDelete: Cascade)
+  role          String           @db.VarChar(20) // assignee | requested_reviewer | requested_team
+  login         String           @db.VarChar(100)
+  loginKey      String           @map("login_key") @db.VarChar(100)
+  githubId      BigInt?          @map("github_id")
+
+  @@unique([pullRequestId, role, loginKey])
+  @@index([role, githubId])
+  @@index([role, loginKey])
+  @@map("prism_pr_people")
+}
+
+// Dashboard-only mapping: who ACTUALLY did the work on a pull request. GitHub knows the account whose key pushed (the author); the person who did the
+// work can be someone else, so a person with access sets the executor here. One executor per pull request. Never sent to GitHub and never written by
+// synchronisation (sync does not touch this table); it disappears with the pull request row.
+model PrismPrExecutor {
+  id            Int              @id @default(autoincrement())
+  pullRequestId Int              @unique @map("pull_request_id")
+  pullRequest   PrismPullRequest @relation(fields: [pullRequestId], references: [id], onDelete: Cascade)
+  userId        Int              @map("user_id")
+  user          User             @relation("PrismExecutorUser", fields: [userId], references: [id], onDelete: Cascade)
+  assignedById  Int?             @map("assigned_by_id")
+  assignedBy    User?            @relation("PrismExecutorAssigner", fields: [assignedById], references: [id], onDelete: SetNull)
+  assignedAt    DateTime         @default(now()) @map("assigned_at")
+
+  @@index([userId])
+  @@map("prism_pr_executors")
+}
+
+// A dashboard-only comment (or one-level reply) on a pull request, keyed by the INTERNAL pull request id (prism_pull_requests.id, the id in /prism/pull-requests/{id}).
+// Never sent to GitHub and never touched by synchronisation. A deleted note keeps its row (so replies keep their place) but loses its text.
+model PrismPrNote {
+  id            Int              @id @default(autoincrement())
+  pullRequestId Int              @map("pull_request_id")
+  pullRequest   PrismPullRequest @relation(fields: [pullRequestId], references: [id], onDelete: Cascade)
+  parentId      Int?             @map("parent_id")
+  parent        PrismPrNote?     @relation("PrismNoteReplies", fields: [parentId], references: [id], onDelete: Cascade)
+  replies       PrismPrNote[]    @relation("PrismNoteReplies")
+  mentions      PrismPrNoteMention[]
+  notifications PrismNotification[]
+  authorId      Int?             @map("author_id")
+  author        User?            @relation(fields: [authorId], references: [id], onDelete: SetNull)
+  body          String
+  // Where a top-level comment sits in the diff (Files changed tab): file path, line number and side (L = removed/old line, R = added or unchanged/new line),
+  // and the head commit the diff was at. All three of path/line/side are set together, or none (a general comment). Replies carry none: they follow their parent.
+  path          String?          @db.VarChar(1024)
+  line          Int?
+  side          String?          @db.VarChar(1)
+  commitSha     String?          @map("commit_sha") @db.VarChar(64)
+  createdAt     DateTime         @default(now()) @map("created_at")
+  editedAt      DateTime?        @map("edited_at")
+  deletedAt     DateTime?        @map("deleted_at")
+
+  @@index([pullRequestId, createdAt])
+  @@index([parentId])
+  @@map("prism_pr_notes")
+}
+
+// Who a dashboard comment @mentions (found on the server from "@Name" in the text, limited to people who can open the pull request). Kept so an edit only
+// notifies people who are newly mentioned.
+model PrismPrNoteMention {
+  id     Int         @id @default(autoincrement())
+  noteId Int         @map("note_id")
+  note   PrismPrNote @relation(fields: [noteId], references: [id], onDelete: Cascade)
+  userId Int         @map("user_id")
+  user   User        @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([noteId, userId])
+  @@index([userId])
+  @@map("prism_pr_note_mentions")
+}
+
+// The bell: one row per thing a person should be told about (they were @mentioned in a dashboard comment, or someone replied to their comment). Holds no text:
+// the excerpt is read from the comment when shown, and only while the person can still open the pull request.
+model PrismNotification {
+  id            Int              @id @default(autoincrement())
+  userId        Int              @map("user_id")
+  user          User             @relation("PrismNotificationRecipient", fields: [userId], references: [id], onDelete: Cascade)
+  kind          String           @db.VarChar(12) // mention | reply
+  pullRequestId Int              @map("pull_request_id")
+  pullRequest   PrismPullRequest @relation(fields: [pullRequestId], references: [id], onDelete: Cascade)
+  noteId        Int              @map("note_id")
+  note          PrismPrNote      @relation(fields: [noteId], references: [id], onDelete: Cascade)
+  actorId       Int?             @map("actor_id")
+  actor         User?            @relation("PrismNotificationActor", fields: [actorId], references: [id], onDelete: SetNull)
+  createdAt     DateTime         @default(now()) @map("created_at")
+  readAt        DateTime?        @map("read_at")
+
+  @@index([userId, readAt, createdAt])
+  @@index([noteId])
+  @@map("prism_notifications")
+}
+
+model PrismPrReview {
+  id            Int              @id @default(autoincrement())
+  pullRequestId Int              @map("pull_request_id")
+  pullRequest   PrismPullRequest @relation(fields: [pullRequestId], references: [id], onDelete: Cascade)
+  githubId      BigInt           @map("github_id")
+  authorLogin   String?          @map("author_login") @db.VarChar(100)
+  authorGithubId BigInt?         @map("author_github_id")
+  authorType    String?          @map("author_type") @db.VarChar(16)
+  state         String           @db.VarChar(20) // APPROVED | CHANGES_REQUESTED | COMMENTED | DISMISSED | PENDING
+  body          String?
+  commitSha     String?          @map("commit_sha") @db.VarChar(64)
+  submittedAt   DateTime?        @map("submitted_at") @db.Timestamptz(3)
+
+  @@unique([pullRequestId, githubId])
+  @@index([pullRequestId, submittedAt])
+  @@map("prism_pr_reviews")
+}
+
+// Conversation comments (kind issue) and inline review comments (kind review). A comment GitHub no longer returns is kept as a tombstone
+// (deleted_at set, body cleared) so threads keep their shape.
+model PrismPrComment {
+  id                 Int              @id @default(autoincrement())
+  pullRequestId      Int              @map("pull_request_id")
+  pullRequest        PrismPullRequest @relation(fields: [pullRequestId], references: [id], onDelete: Cascade)
+  kind               String           @db.VarChar(8) // issue | review
+  githubId           BigInt           @map("github_id")
+  reviewGithubId     BigInt?          @map("review_github_id")
+  inReplyToGithubId  BigInt?          @map("in_reply_to_github_id")
+  path               String?          @db.VarChar(1000)
+  line               Int?
+  originalLine       Int?             @map("original_line")
+  startLine          Int?             @map("start_line")
+  side               String?          @db.VarChar(5) // LEFT | RIGHT
+  commitSha          String?          @map("commit_sha") @db.VarChar(64)
+  originalCommitSha  String?          @map("original_commit_sha") @db.VarChar(64)
+  diffHunk           String?          @map("diff_hunk")
+  outdated           Boolean          @default(false) // GitHub no longer places it on the current diff (position null)
+  body               String?
+  authorLogin        String?          @map("author_login") @db.VarChar(100)
+  authorGithubId     BigInt?          @map("author_github_id")
+  authorType         String?          @map("author_type") @db.VarChar(16)
+  createdAtSrc       DateTime         @map("created_at_src") @db.Timestamptz(3)
+  updatedAtSrc       DateTime         @map("updated_at_src") @db.Timestamptz(3)
+  deletedAt          DateTime?        @map("deleted_at") @db.Timestamptz(3)
+
+  @@unique([pullRequestId, kind, githubId])
+  @@index([pullRequestId, createdAtSrc])
+  @@index([pullRequestId, path])
+  @@map("prism_pr_comments")
+}
+
+// Check runs and commit statuses of a head commit, one row each, kept in one table (kind). Keyed by the commit, so a force push simply
+// starts a new set and the old one ages out with the pull request.
+model PrismCheck {
+  id           Int             @id @default(autoincrement())
+  repositoryId Int             @map("repository_id")
+  repository   PrismRepository @relation(fields: [repositoryId], references: [id], onDelete: Cascade)
+  headSha      String          @map("head_sha") @db.VarChar(64)
+  kind         String          @db.VarChar(10) // check_run | status
+  externalId   String          @map("external_id") @db.VarChar(120) // the check run id, or the status context
+  name         String          @db.VarChar(255)
+  status       String          @db.VarChar(16) // queued | in_progress | completed | pending
+  conclusion   String?         @db.VarChar(20) // success | failure | neutral | cancelled | skipped | timed_out | action_required | stale | error
+  detailsUrl   String?         @map("details_url") @db.VarChar(500)
+  startedAt    DateTime?       @map("started_at") @db.Timestamptz(3)
+  completedAt  DateTime?       @map("completed_at") @db.Timestamptz(3)
+  syncedAt     DateTime        @default(now()) @map("synced_at") @db.Timestamptz(3)
+
+  @@unique([repositoryId, headSha, kind, externalId])
+  @@index([repositoryId, headSha])
+  @@map("prism_checks")
+}
+
+// Per-repository synchronisation state: backfill progress, last successful passes, a rate-limit pause, the last error code.
+model PrismSyncState {
+  id                Int             @id @default(autoincrement())
+  repositoryId      Int             @unique @map("repository_id")
+  repository        PrismRepository @relation(fields: [repositoryId], references: [id], onDelete: Cascade)
+  status            String          @default("idle") @db.VarChar(12) // idle | backfilling | ok | paused | error
+  backfillComplete  Boolean         @default(false) @map("backfill_complete")
+  backfillCursor    String?         @map("backfill_cursor") @db.VarChar(200)
+  backfillStage     String?         @map("backfill_stage") @db.VarChar(8) // open | closed
+  backfillCutoff    DateTime?       @map("backfill_cutoff") @db.Timestamptz(3) // closed PRs updated before this are not backfilled
+  lastIncrementalAt DateTime?       @map("last_incremental_at") @db.Timestamptz(3)
+  lastSweepAt       DateTime?       @map("last_sweep_at") @db.Timestamptz(3)
+  lastSuccessAt     DateTime?       @map("last_success_at") @db.Timestamptz(3)
+  lastErrorCode     String?         @map("last_error_code") @db.VarChar(40)
+  pausedUntil       DateTime?       @map("paused_until") @db.Timestamptz(3)
+  // One pass per repository at a time (the minute ticker and the hourly cron may both be running): a lapsed lease means the holder died.
+  runLeaseToken     String?         @map("run_lease_token") @db.VarChar(36)
+  runLeaseExpiresAt DateTime?       @map("run_lease_expires_at") @db.Timestamptz(3)
+  updatedAt         DateTime        @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  @@map("prism_sync_state")
+}
+
+model PrismSyncRun {
+  id           Int             @id @default(autoincrement())
+  repositoryId Int             @map("repository_id")
+  repository   PrismRepository @relation(fields: [repositoryId], references: [id], onDelete: Cascade)
+  kind         String          @db.VarChar(12) // backfill | incremental | sweep
+  status       String          @db.VarChar(10) // running | ok | partial | failed | paused
+  startedAt    DateTime        @map("started_at") @db.Timestamptz(3)
+  finishedAt   DateTime?       @map("finished_at") @db.Timestamptz(3)
+  prCount      Int             @default(0) @map("pr_count")
+  requestCount Int             @default(0) @map("request_count")
+  errorCode    String?         @map("error_code") @db.VarChar(40)
+
+  @@index([repositoryId, startedAt])
+  @@map("prism_sync_runs")
+}
+
+// Dirty-pull-request queue: "this PR may have changed, re-read it from GitHub". One row per (repository, number): any number of webhook events
+// for the same PR collapse into one refresh, and an out-of-order event cannot overwrite newer data because the refresh re-reads GitHub. Leased
+// like the webhook inbox: a worker that dies leaves a lapsed lease that the next pass takes over.
+model PrismSyncQueueItem {
+  id             Int             @id @default(autoincrement())
+  repositoryId   Int             @map("repository_id")
+  repository     PrismRepository @relation(fields: [repositoryId], references: [id], onDelete: Cascade)
+  prNumber       Int             @map("pr_number")
+  reason         String          @db.VarChar(20) // webhook | backfill | sweep | checks
+  priority       Int             @default(5) // lower runs first: webhook 1, checks 2, sweep 5, backfill 8
+  enqueuedAt     DateTime        @default(now()) @map("enqueued_at") @db.Timestamptz(3)
+  availableAt    DateTime        @default(now()) @map("available_at") @db.Timestamptz(3)
+  attempts       Int             @default(0)
+  leaseToken     String?         @map("lease_token") @db.VarChar(36)
+  leaseExpiresAt DateTime?       @map("lease_expires_at") @db.Timestamptz(3)
+  lastError      String?         @map("last_error") @db.VarChar(60)
+
+  @@unique([repositoryId, prNumber])
+  @@index([priority, availableAt])
+  @@map("prism_sync_queue")
+}
+
+// ---------- Registration requests (auth phase 5) ----------
+
+// One row per self-registered account: the metadata of an approval-mode sign-up. The account itself is the users row (status pending,
+// then active or rejected); there is no second account system. One request per user (unique user_id), so a repeated sign-in can never
+// queue a duplicate. The decision columns are written by one atomic UPDATE ... WHERE status = 'pending', so two administrators
+// cannot both decide the same request.
+model RegistrationRequest {
+  id           Int       @id @default(autoincrement())
+  userId       Int       @unique @map("user_id")
+  user         User      @relation("RegistrationSubject", fields: [userId], references: [id], onDelete: Cascade)
+  email        String    @db.VarChar(320)
+  hostedDomain String    @map("hosted_domain") @db.VarChar(255)
+  status       String    @default("pending") @db.VarChar(16) // pending | approved | rejected
+  requestedAt  DateTime  @map("requested_at")
+  decidedById  Int?      @map("decided_by_id")
+  decidedBy    User?     @relation("RegistrationDecider", fields: [decidedById], references: [id], onDelete: SetNull)
+  decidedAt    DateTime? @map("decided_at")
+  assignedRole String?   @map("assigned_role") @db.VarChar(64)
+  rejectReason String?   @map("reject_reason") @db.VarChar(500)
+
+  @@index([status, requestedAt])
+  @@map("registration_requests")
+}
+
+// A person's own GitHub App user authorization, used ONLY by PRISM GitHub Docs to read what that person can read on GitHub. One per PRISM account
+// (userId) and one per GitHub account (githubUserId): the stable numeric GitHub user id is the identity, never the email or the login.
+// Tokens are AES-256-GCM encrypted (lib/secretBox) and never leave the server. needs_reconnect = GitHub refused or revoked the token.
+model PrismGithubConnection {
+  id               Int       @id @default(autoincrement())
+  userId           Int       @unique @map("user_id")
+  user             User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  githubUserId     BigInt    @unique @map("github_user_id")
+  githubLogin      String    @map("github_login") @db.VarChar(100)
+  accessTokenEnc   String    @map("access_token_enc")
+  refreshTokenEnc  String?   @map("refresh_token_enc")
+  accessExpiresAt  DateTime? @map("access_expires_at") @db.Timestamptz(3)
+  refreshExpiresAt DateTime? @map("refresh_expires_at") @db.Timestamptz(3)
+  status           String    @default("active") @db.VarChar(16) // active | needs_reconnect
+  lastOkAt         DateTime? @map("last_ok_at") @db.Timestamptz(3)
+  createdAt        DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt        DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  @@map("prism_github_connections")
+}

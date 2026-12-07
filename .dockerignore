@@ -1,0 +1,11 @@
+.git
+.next
+node_modules
+.env*
+!.env.example
+docker
+docs
+graphify-out
+animation-plans
+*.md
+!README.md

@@ -1,0 +1,31 @@
+FROM node:24-alpine AS base
+# Prisma's query engine needs OpenSSL 3 on musl.
+RUN apk add --no-cache openssl
+WORKDIR /app
+
+FROM base AS deps
+COPY package.json package-lock.json ./
+COPY prisma ./prisma
+# Heap capped: the build shares a VM with other live stacks.
+ENV NODE_OPTIONS=--max-old-space-size=1024 NEXT_TELEMETRY_DISABLED=1
+RUN npm ci --ignore-scripts --no-audit --no-fund && npx prisma generate
+
+# One-off job image (docker compose run --rm migrate): the Prisma CLI never ships in the runtime image.
+FROM deps AS migrate
+CMD ["npx", "prisma", "migrate", "deploy"]
+
+FROM deps AS builder
+COPY . .
+# The cold type-check peaks near 2 GB resident and the Node heap hit 1536 MB on main 287a068 (+3% over 47fbc40, which fitted), so deploy.sh's
+# build died with "JavaScript heap out of memory". 2048 keeps headroom; deploy.sh caps the whole build container at 3328m (PERFORMANCE_BUILD_MEMORY).
+ENV NODE_OPTIONS=--max-old-space-size=2048
+RUN npx next build
+
+FROM base AS runner
+ENV NODE_ENV=production NEXT_TELEMETRY_DISABLED=1 HOSTNAME=0.0.0.0 PORT=3000
+COPY --from=builder --chown=node:node /app/.next/standalone ./
+COPY --from=builder --chown=node:node /app/.next/static ./.next/static
+COPY --from=builder --chown=node:node /app/public ./public
+USER node
+EXPOSE 3000
+CMD ["node", "server.js"]

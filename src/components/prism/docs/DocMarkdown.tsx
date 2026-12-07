@@ -1,0 +1,129 @@
+import hljs from "highlight.js/lib/common";
+import type { ReactNode } from "react";
+import ReactMarkdown, { type Components } from "react-markdown";
+import rehypeSanitize, { defaultSchema } from "rehype-sanitize";
+import remarkGfm from "remark-gfm";
+import { imageNote, safeLink } from "@/lib/prism/markdownSafety";
+import { imageContentType, isMarkdownPath, resolveTarget } from "@/lib/prism/docs/paths";
+import { createSlugger } from "@/lib/prism/docs/slug";
+
+// Renders a repository Markdown document (a server component). Same defences as the pull request renderer (raw HTML shown as text, GitHub's
+// sanitize allow-list, safe links only, highlighted code) PLUS what a document needs:
+//   * heading ids and anchors (GitHub-style slugs, numbered on repeats) so a link to a section works;
+//   * relative links stay inside the repository: a Markdown file becomes a PRISM route (only if it is in the tree), a heading link stays on the
+//     page, anything else (a source file, a folder, a path that climbs out of the repository) is plain text, never a link;
+//   * an image that lives in the repository loads through the authenticated image endpoint, scoped to this document; an image on another host
+//     is never loaded (it would reveal the reader to a third party).
+
+const schema = {
+  ...defaultSchema,
+  attributes: { ...defaultSchema.attributes, code: [...(defaultSchema.attributes?.code ?? []), ["className", /^language-[\w+#.-]{1,30}$/]] },
+};
+
+type HastNode = { type?: string; value?: string; children?: HastNode[] };
+const textOf = (n: HastNode | undefined): string => (!n ? "" : n.type === "text" ? (n.value ?? "") : (n.children ?? []).map(textOf).join(""));
+
+export function docHref(repoId: string, path: string, fragment = ""): string {
+  return `/prism/docs/${repoId}/${path.split("/").map(encodeURIComponent).join("/")}${fragment ? `#${encodeURIComponent(fragment)}` : ""}`;
+}
+export function imageSrc(repoId: string, docPath: string, imagePath: string): string {
+  return `/api/prism/docs/image?${new URLSearchParams({ repositoryId: repoId, doc: docPath, path: imagePath }).toString()}`;
+}
+
+export type DocContext = { repoId: string; docPath: string; openable: ReadonlySet<string> };
+
+function heading(level: 1 | 2 | 3 | 4 | 5 | 6, slug: (t: string) => string, cls: string): Components["h1"] {
+  const Tag = `h${level}` as "h1";
+  const Heading: Components["h1"] = ({ node, children }) => {
+    const id = slug(textOf(node as HastNode));
+    return (
+      <Tag id={id} className={`group scroll-mt-4 ${cls}`}>
+        {children}
+        <a href={`#${id}`} aria-label="Link to this section" className="ml-2 text-slate-400 no-underline opacity-0 hover:text-indigo-700 focus:opacity-100 group-hover:opacity-100">
+          #
+        </a>
+      </Tag>
+    );
+  };
+  return Heading;
+}
+
+export function docComponents(ctx: DocContext): Components {
+  const slug = createSlugger();
+  return {
+    a: ({ href, children }) => {
+      const t = resolveTarget(ctx.docPath, href);
+      if (t.kind === "anchor") return <a href={`#${encodeURIComponent(t.fragment)}`} className="text-indigo-700 underline hover:text-indigo-900">{children}</a>;
+      if (t.kind === "repo") {
+        return isMarkdownPath(t.path) && ctx.openable.has(t.path) ? (
+          <a href={docHref(ctx.repoId, t.path, t.fragment)} className="text-indigo-700 underline hover:text-indigo-900">{children}</a>
+        ) : (
+          <span>{children}</span>
+        );
+      }
+      const safe = t.kind === "external" ? safeLink(t.href) : null;
+      return safe ? (
+        <a href={safe} target="_blank" rel="noopener noreferrer nofollow" className="text-indigo-700 underline hover:text-indigo-900">{children}</a>
+      ) : (
+        <span>{children}</span>
+      );
+    },
+    img: ({ src, alt }) => {
+      const t = resolveTarget(ctx.docPath, typeof src === "string" ? src : null);
+      if (t.kind === "repo" && imageContentType(t.path)) {
+        // eslint-disable-next-line @next/next/no-img-element -- a same-origin, authenticated, private response: the image optimizer must not cache or proxy it
+        return <img src={imageSrc(ctx.repoId, ctx.docPath, t.path)} alt={alt ?? ""} loading="lazy" className="my-3 h-auto max-w-full rounded border border-slate-200" />;
+      }
+      const safe = t.kind === "external" ? safeLink(t.href) : null;
+      return (
+        <span className="inline-flex items-center gap-1 rounded border border-slate-200 bg-slate-50 px-1.5 py-0.5 text-xs text-slate-600">
+          {imageNote(alt)} (not loaded)
+          {safe?.startsWith("http") && (
+            <a href={safe} target="_blank" rel="noopener noreferrer nofollow" className="text-indigo-700 underline">open</a>
+          )}
+        </span>
+      );
+    },
+    code: ({ className, children }) => {
+      const text = String(children ?? "");
+      const lang = /language-([\w+#.-]{1,30})/.exec(className ?? "")?.[1];
+      if (!lang && !text.includes("\n")) return <code className="rounded bg-slate-100 px-1 py-0.5 font-mono text-[0.85em]">{children}</code>;
+      if (lang && hljs.getLanguage(lang)) {
+        const html = hljs.highlight(text.replace(/\n$/, ""), { language: lang, ignoreIllegals: true }).value;
+        return <code className={`hljs language-${lang} font-mono text-[0.85em]`} dangerouslySetInnerHTML={{ __html: html }} />;
+      }
+      return <code className="font-mono text-[0.85em]">{children}</code>;
+    },
+    pre: ({ children }: { children?: ReactNode }) => <pre className="my-4 overflow-x-auto rounded-lg border border-slate-200 bg-slate-50 p-3">{children}</pre>,
+    table: ({ children }) => (
+      <div className="my-4 overflow-x-auto">
+        <table className="min-w-full border-collapse text-[0.95em]">{children}</table>
+      </div>
+    ),
+    th: ({ children }) => <th className="border border-slate-200 bg-slate-50 px-3 py-1.5 text-left font-semibold">{children}</th>,
+    td: ({ children }) => <td className="border border-slate-200 px-3 py-1.5 align-top">{children}</td>,
+    h1: heading(1, slug, "mb-3 mt-6 border-b border-slate-200 pb-2 text-[1.75em] font-semibold text-slate-900"),
+    h2: heading(2, slug, "mb-3 mt-6 border-b border-slate-100 pb-1.5 text-[1.45em] font-semibold text-slate-900"),
+    h3: heading(3, slug, "mb-2 mt-5 text-[1.2em] font-semibold text-slate-900"),
+    h4: heading(4, slug, "mb-2 mt-4 text-[1.05em] font-semibold text-slate-900"),
+    h5: heading(5, slug, "mb-1.5 mt-4 text-[1em] font-semibold text-slate-900"),
+    h6: heading(6, slug, "mb-1.5 mt-4 text-[1em] font-semibold text-slate-700"),
+    p: ({ children }) => <p className="my-3">{children}</p>,
+    ul: ({ className, children }) => <ul className={`my-3 pl-6 ${className?.includes("contains-task-list") ? "list-none pl-1" : "list-disc"}`}>{children}</ul>,
+    ol: ({ children }) => <ol className="my-3 list-decimal pl-6">{children}</ol>,
+    li: ({ children }) => <li className="my-1">{children}</li>,
+    input: ({ type, checked }) => (type === "checkbox" ? <input type="checkbox" checked={!!checked} disabled readOnly aria-label={checked ? "Done" : "Not done"} className="mr-2 align-middle" /> : null),
+    blockquote: ({ children }) => <blockquote className="my-3 border-l-4 border-slate-300 pl-4 text-slate-600">{children}</blockquote>,
+    hr: () => <hr className="my-6 border-slate-200" />,
+  };
+}
+
+export default function DocMarkdown({ markdown, ctx }: { markdown: string; ctx: DocContext }) {
+  return (
+    <div className="text-[15px] leading-7 text-slate-800 break-words [&>*:first-child]:mt-0">
+      <ReactMarkdown remarkPlugins={[remarkGfm]} rehypePlugins={[[rehypeSanitize, schema]]} components={docComponents(ctx)} urlTransform={(u) => u}>
+        {markdown}
+      </ReactMarkdown>
+    </div>
+  );
+}

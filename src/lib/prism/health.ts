@@ -1,0 +1,88 @@
+import { APPROVED_PERMISSION_SETS, type PermissionSetName } from "./constants";
+
+// Connection health, pure. The database and the GitHub calls live in installations.ts; this is the judgement on top of their results.
+
+/** What differs between the permissions GitHub reports and one expected set: extras, other levels, and missing ones, as "name:level". */
+function diffAgainst(reported: Readonly<Record<string, string>>, expected: Readonly<Record<string, string>>): string[] {
+  const drift: string[] = [];
+  for (const [name, level] of Object.entries(reported)) if (expected[name] !== level) drift.push(`${name}:${level}`);
+  for (const [name, level] of Object.entries(expected)) if (reported[name] === undefined) drift.push(`${name}:missing (expected ${level})`);
+  return drift.sort();
+}
+
+export type PermissionVerdict = { matches: PermissionSetName | null; drift: string[]; /** The App also holds Contents: read (needed by GitHub Docs, which reads files with each person's own token). */ docs: boolean };
+
+/**
+ * An installation must hold EXACTLY one approved set: Phase A (metadata: read) or Phase B (+ pull_requests, checks, statuses: read). Anything else,
+ * a write level, an extra scope, or a Phase B set with a permission missing, matches nothing and is reported as drift against the closest set.
+ * Approving Phase B widens what is accepted by exactly those four read permissions and nothing more. Contents: read (GitHub Docs) is the one
+ * further read permission that is accepted alongside either set; `docs` says whether it is held.
+ */
+export function permissionVerdict(reported: Readonly<Record<string, string>>): PermissionVerdict {
+  // GitHub Docs needs Contents: read on the App. That one read permission is recognised ON TOP of set A or B and changes neither: PRISM's own
+  // installation tokens never ask for it (installationToken down-scopes to the set's permissions). Contents at any other level, or any other extra, is drift.
+  const docs = reported.contents === "read";
+  if (docs) {
+    const rest = Object.fromEntries(Object.entries(reported).filter(([name]) => name !== "contents"));
+    return { ...permissionVerdict(rest), docs: true };
+  }
+  const results = (Object.keys(APPROVED_PERMISSION_SETS) as PermissionSetName[]).map((name) => ({ name, drift: diffAgainst(reported, APPROVED_PERMISSION_SETS[name]) }));
+  const exact = results.find((r) => r.drift.length === 0);
+  if (exact) return { matches: exact.name, drift: [], docs: false };
+  const closest = [...results].sort((x, y) => x.drift.length - y.drift.length)[0];
+  return { matches: null, drift: closest.drift, docs: false };
+}
+
+/** Permissions beyond (or short of) the closest approved set, as "name:level". Empty = exactly an approved set. */
+export const permissionDrift = (reported: Readonly<Record<string, string>>): string[] => permissionVerdict(reported).drift;
+
+export type HealthState = "not_configured" | "ok" | "degraded" | "error";
+
+export type HealthInput = {
+  credentialsOk: boolean;
+  webhookSecretOk: boolean;
+  accountChosen: boolean;
+  installations: { status: string; lastErrorCode: string | null; lastOkAt: Date | null; drift: string[]; permissionSet?: PermissionSetName | null }[];
+  /** Pull request sync is switched on: it needs the Phase B permissions. */
+  syncEnabled?: boolean;
+  inbox: { failed: number; oldestPendingSeconds: number | null };
+  now: Date;
+};
+
+export const STALE_OK_MS = 3 * 3_600_000;
+export const STUCK_INBOX_SECONDS = 15 * 60;
+
+/** One word and the reasons behind it (shown to the administrator; no secrets, only names and counts). */
+export function judgeHealth(i: HealthInput): { state: HealthState; reasons: string[] } {
+  const reasons: string[] = [];
+  if (!i.credentialsOk || !i.webhookSecretOk || !i.accountChosen) {
+    if (!i.credentialsOk) reasons.push("GitHub App id or private key is not set (deployment environment).");
+    if (!i.webhookSecretOk) reasons.push("Webhook secret is not set (deployment environment).");
+    if (!i.accountChosen) reasons.push("The GitHub account to trust has not been chosen.");
+    return { state: "not_configured", reasons };
+  }
+  let error = false;
+  if (i.installations.length === 0) reasons.push("No installation of the App was found for the chosen account.");
+  for (const inst of i.installations) {
+    if (inst.status !== "active") {
+      reasons.push(`An installation is ${inst.status}.`);
+      error = true;
+    }
+    if (inst.lastErrorCode) {
+      reasons.push(`The last GitHub check failed: ${inst.lastErrorCode}.`);
+      error = true;
+    } else if (inst.status === "active" && (!inst.lastOkAt || i.now.getTime() - inst.lastOkAt.getTime() > STALE_OK_MS)) {
+      reasons.push("The installation has not been checked successfully in the last 3 hours.");
+    }
+    if (inst.drift.length > 0) {
+      reasons.push(`The installation holds permissions that are not an approved set (${inst.drift.join(", ")}).`);
+      error = true;
+    } else if (i.syncEnabled && inst.status === "active" && inst.permissionSet !== "B") {
+      reasons.push("Pull request sync is on, but the installation does not hold the Phase B read permissions (pull_requests, checks, statuses).");
+      error = true;
+    }
+  }
+  if (i.inbox.failed > 0) reasons.push(`${i.inbox.failed} webhook deliveries failed permanently.`);
+  if (i.inbox.oldestPendingSeconds !== null && i.inbox.oldestPendingSeconds > STUCK_INBOX_SECONDS) reasons.push("Webhook deliveries are waiting to be processed for more than 15 minutes.");
+  return { state: error ? "error" : reasons.length > 0 ? "degraded" : "ok", reasons };
+}

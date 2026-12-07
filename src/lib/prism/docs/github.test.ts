@@ -1,0 +1,109 @@
+import { describe, expect, it, vi } from "vitest";
+import { PrismGithubError } from "../github/errors";
+import { getRawFile, getRepository, getTextFile, getTree, listUserRepositories } from "./github";
+
+const repo = (id: number, full: string, extra: Record<string, unknown> = {}) => ({ id, full_name: full, default_branch: "main", private: true, archived: false, ...extra });
+const ok = (body: unknown, init: ResponseInit = {}) => new Response(JSON.stringify(body), { status: 200, headers: { "content-type": "application/json" }, ...init });
+const b64 = (s: string) => Buffer.from(s).toString("base64");
+
+describe("listUserRepositories (GET /user/installations/{id}/repositories, with the user's token)", () => {
+  it("uses the caller's token on the fixed host, GET only, and keeps only the allowed organisation", async () => {
+    const f = vi.fn(async () => ok({ repositories: [repo(1, "AlloFresh/web"), repo(2, "other-org/leak"), repo(3, "allofresh/api"), { id: "x" }, repo(4, "allofresh-evil/x")] }));
+    const r = await listUserRepositories("ghu_alice", "777", "allofresh", { fetch: f as never });
+    expect(r.repositories.map((x) => x.fullName)).toEqual(["allofresh/api", "AlloFresh/web"]);
+    expect(r.complete).toBe(true);
+    const [url, init] = f.mock.calls[0] as unknown as [string, RequestInit];
+    expect(url).toBe("https://api.github.com/user/installations/777/repositories?per_page=100&page=1");
+    expect(init.method ?? "GET").toBe("GET");
+    expect((init.headers as Record<string, string>).Authorization).toBe("Bearer ghu_alice");
+  });
+  it("follows pagination across full pages and stops at the first short one", async () => {
+    const full = Array.from({ length: 100 }, (_, i) => repo(i + 1, `allofresh/r${i}`));
+    const f = vi.fn(async (u: string) => (u.endsWith("page=1") ? ok({ repositories: full }) : u.endsWith("page=2") ? ok({ repositories: full.map((r) => ({ ...r, id: r.id + 100, full_name: `${r.full_name}b` })) }) : ok({ repositories: [repo(999, "allofresh/last")] })));
+    const r = await listUserRepositories("t", "1", "allofresh", { fetch: f as never });
+    expect(f).toHaveBeenCalledTimes(3);
+    expect(r.repositories).toHaveLength(201);
+    expect(r.complete).toBe(true);
+  });
+  it("says INCOMPLETE when the page cap is hit", async () => {
+    const full = Array.from({ length: 100 }, (_, i) => repo(i + 1, `allofresh/r${i}`));
+    const r = await listUserRepositories("t", "1", "allofresh", { fetch: (async () => ok({ repositories: full })) as never });
+    expect(r.complete).toBe(false);
+  });
+  it("refuses a non-numeric installation id before any request", async () => {
+    const f = vi.fn();
+    await expect(listUserRepositories("t", "../x", "allofresh", { fetch: f as never })).rejects.toBeInstanceOf(PrismGithubError);
+    expect(f).not.toHaveBeenCalled();
+  });
+  it("classifies failures: revoked token, no installation access, rate limit", async () => {
+    const run = (status: number, headers: Record<string, string> = {}) => listUserRepositories("t", "1", "o", { fetch: (async () => new Response("{}", { status, headers })) as never }).catch((e) => e);
+    expect((await run(401)).kind).toBe("unauthorized");
+    expect((await run(403)).kind).toBe("forbidden");
+    expect((await run(404)).kind).toBe("not_found");
+    expect((await run(403, { "x-ratelimit-remaining": "0" })).kind).toBe("rate_limited");
+  });
+});
+
+describe("getRepository: the organisation boundary", () => {
+  it("returns a repository of the allowed organisation by numeric id", async () => {
+    const f = vi.fn(async () => ok(repo(42, "allofresh/web")));
+    expect((await getRepository("t", "42", "AlloFresh", { fetch: f as never })).fullName).toBe("allofresh/web");
+    expect((f.mock.calls[0] as unknown as [string])[0]).toBe("https://api.github.com/repositories/42");
+  });
+  it("a repository of another organisation looks exactly like a missing one, even though GitHub said yes", async () => {
+    const e = await getRepository("t", "42", "allofresh", { fetch: (async () => ok(repo(42, "other-org/secret"))) as never }).catch((x) => x);
+    expect(e).toBeInstanceOf(PrismGithubError);
+    expect(e.kind).toBe("not_found");
+  });
+  it("a response for a different id than the one asked is refused, and a bad id never reaches a URL", async () => {
+    expect((await getRepository("t", "42", "allofresh", { fetch: (async () => ok(repo(43, "allofresh/x"))) as never }).catch((x) => x)).kind).toBe("not_found");
+    const f = vi.fn();
+    for (const id of ["../x", "1/2", "0", "", "1e3"]) expect((await getRepository("t", id, "allofresh", { fetch: f as never }).catch((x) => x)).kind).toBe("not_found");
+    expect(f).not.toHaveBeenCalled();
+  });
+});
+
+describe("getTree", () => {
+  it("reads the default branch recursively and reports a truncated tree as truncated", async () => {
+    const f = vi.fn(async () => ok({ tree: [{ path: "README.md", type: "blob", mode: "100644" }], truncated: true }));
+    const t = await getTree("t", "42", "release/1.x", { fetch: f as never });
+    expect(t).toMatchObject({ empty: false, truncated: true });
+    expect(t.entries).toHaveLength(1);
+    expect((f.mock.calls[0] as unknown as [string])[0]).toBe("https://api.github.com/repositories/42/git/trees/release%2F1.x?recursive=1");
+  });
+  it("an empty repository (409) is an empty tree, not an error; other failures stay errors", async () => {
+    expect(await getTree("t", "42", "main", { fetch: (async () => new Response("{}", { status: 409 })) as never })).toEqual({ entries: [], empty: true, truncated: false });
+    expect((await getTree("t", "42", "main", { fetch: (async () => new Response("{}", { status: 404 })) as never }).catch((e) => e)).kind).toBe("not_found");
+    expect((await getTree("t", "42", "main", { fetch: (async () => new Response("{}", { status: 401 })) as never }).catch((e) => e)).kind).toBe("unauthorized");
+  });
+});
+
+describe("getTextFile", () => {
+  it("reads a regular file, encoding each path segment", async () => {
+    const f = vi.fn(async () => ok({ type: "file", encoding: "base64", size: 5, content: b64("# Hi\n") }));
+    expect(await getTextFile("t", "42", "docs/a b#.md", "main", { fetch: f as never })).toBe("# Hi\n");
+    expect((f.mock.calls[0] as unknown as [string])[0]).toBe("https://api.github.com/repositories/42/contents/docs/a%20b%23.md?ref=main");
+  });
+  it("a folder, a symlink or a submodule is not a document", async () => {
+    for (const body of [[{ type: "file" }], { type: "symlink", target: "../../etc/passwd" }, { type: "submodule" }, { type: "dir" }]) {
+      expect((await getTextFile("t", "42", "x.md", "main", { fetch: (async () => ok(body)) as never }).catch((e) => e)).kind).toBe("not_found");
+    }
+  });
+  it("a file too large to read is refused rather than truncated", async () => {
+    expect((await getTextFile("t", "42", "x.md", "main", { fetch: (async () => ok({ type: "file", encoding: "none", size: 2_000_000, content: "" })) as never }).catch((e) => e)).status).toBe(413);
+  });
+});
+
+describe("getRawFile", () => {
+  const raw = (bytes: Uint8Array, headers: Record<string, string> = {}) => new Response(bytes as unknown as BodyInit, { status: 200, headers: { "content-type": "application/vnd.github.raw", ...headers } });
+  it("returns the bytes, and asks for the raw media type", async () => {
+    const f = vi.fn(async () => raw(new Uint8Array([1, 2, 3])));
+    expect([...(await getRawFile("t", "42", "img/a.png", "main", 100, { fetch: f as never }))]).toEqual([1, 2, 3]);
+    expect(((f.mock.calls[0] as unknown as [string, RequestInit])[1].headers as Record<string, string>).Accept).toBe("application/vnd.github.raw+json");
+  });
+  it("refuses a folder listing, and anything over the size cap (declared or streamed)", async () => {
+    expect((await getRawFile("t", "42", "d", "main", 100, { fetch: (async () => ok([{ name: "x" }])) as never }).catch((e) => e)).kind).toBe("not_found");
+    expect((await getRawFile("t", "42", "a.png", "main", 4, { fetch: (async () => raw(new Uint8Array(10), { "content-length": "10" })) as never }).catch((e) => e)).status).toBe(413);
+    expect((await getRawFile("t", "42", "a.png", "main", 4, { fetch: (async () => raw(new Uint8Array(10))) as never }).catch((e) => e)).status).toBe(413);
+  });
+});

@@ -1,0 +1,11 @@
+-- Jira issue description, shown by the QA Defect Tracker.
+--
+-- Plain text (Jira's ADF is flattened to text by the sync). Meaning of the value:
+--   NULL  = not synced yet (never fetched)
+--   ''    = fetched, and Jira genuinely has no description
+--   other = the description text
+--
+-- Nullable with no default and no backfill: a metadata-only change in PostgreSQL (no table rewrite, no long lock),
+-- every existing row keeps reading exactly as today until the sync or `npm run perf:backfill-descriptions` fills it.
+-- The column is deliberately NOT part of jira_table_history or its snapshot fingerprint, so no history is rewritten.
+ALTER TABLE "jira_issues" ADD COLUMN "description" TEXT;

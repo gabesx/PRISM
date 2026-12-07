@@ -1,0 +1,123 @@
+import { GITHUB_API_URL, GITHUB_ID } from "../constants";
+import { classifyFailure, PrismGithubError } from "../github/errors";
+import { parseTreeEntries, type TreeEntry } from "./paths";
+import type { FetchLike } from "./userAuth";
+
+// Read-only GitHub calls made WITH A PERSON'S OWN user token. GET only (fetch's default; no method is ever set here), fixed host, numeric repository ids in the path (an owner or name from a
+// client never reaches a URL). GitHub itself decides what the person can read; PRISM adds the organisation boundary on top and never widens it.
+
+const TIMEOUT_MS = 20_000;
+const MAX_REPO_PAGES = 20;
+export const MAX_DOC_BYTES = 1_000_000;
+export const MAX_IMAGE_BYTES = 5_000_000;
+
+export type Deps = { fetch?: FetchLike };
+const headers = (token: string, accept = "application/vnd.github+json") => ({ Authorization: `Bearer ${token}`, Accept: accept, "X-GitHub-Api-Version": "2022-11-28" });
+
+async function get(path: string, token: string, deps: Deps, accept?: string): Promise<Response> {
+  const f = deps.fetch ?? ((u, i) => fetch(u, i));
+  let res: Response;
+  try {
+    res = await f(`${GITHUB_API_URL}${path}`, { headers: headers(token, accept), signal: AbortSignal.timeout(TIMEOUT_MS), cache: "no-store" });
+  } catch {
+    throw new PrismGithubError("network", null);
+  }
+  if (!res.ok) throw classifyFailure(res.status, res.headers);
+  return res;
+}
+
+export type DocsRepository = { id: string; fullName: string; defaultBranch: string; isPrivate: boolean; isArchived: boolean };
+
+function parseRepo(raw: unknown): DocsRepository | null {
+  const r = raw as { id?: unknown; full_name?: unknown; default_branch?: unknown; private?: unknown; archived?: unknown } | null;
+  if (!r || typeof r.id !== "number" || !Number.isSafeInteger(r.id) || r.id <= 0) return null;
+  if (typeof r.full_name !== "string" || !/^[A-Za-z0-9._-]{1,100}\/[A-Za-z0-9._-]{1,100}$/.test(r.full_name)) return null;
+  const branch = typeof r.default_branch === "string" && r.default_branch !== "" && r.default_branch.length <= 250 && !/[\u0000-\u001f\u007f\\]/.test(r.default_branch) ? r.default_branch : null;
+  if (!branch) return null;
+  return { id: String(r.id), fullName: r.full_name, defaultBranch: branch, isPrivate: r.private !== false, isArchived: r.archived === true };
+}
+
+const inOrg = (r: DocsRepository, org: string) => r.fullName.split("/")[0].toLowerCase() === org.toLowerCase();
+
+/** GET /user/installations/{installation_id}/repositories: what THIS person can reach through THIS installation. Paginated; only the allowed organisation. */
+export async function listUserRepositories(token: string, installationId: string, org: string, deps: Deps = {}): Promise<{ repositories: DocsRepository[]; complete: boolean }> {
+  if (!GITHUB_ID.test(installationId)) throw new PrismGithubError("rejected", null);
+  const out: DocsRepository[] = [];
+  for (let page = 1; page <= MAX_REPO_PAGES; page++) {
+    const res = await get(`/user/installations/${installationId}/repositories?per_page=100&page=${page}`, token, deps);
+    const body = (await res.json().catch(() => null)) as { repositories?: unknown } | null;
+    if (!body || !Array.isArray(body.repositories)) throw new PrismGithubError("rejected", 200);
+    for (const raw of body.repositories) {
+      const r = parseRepo(raw);
+      if (r && inOrg(r, org)) out.push(r);
+    }
+    if (body.repositories.length < 100) return { repositories: dedupe(out), complete: true };
+  }
+  return { repositories: dedupe(out), complete: false };
+}
+const dedupe = (rs: DocsRepository[]) => [...new Map(rs.map((r) => [r.id, r])).values()].sort((a, b) => a.fullName.localeCompare(b.fullName, undefined, { sensitivity: "base" }));
+
+/** One repository by id, with this person's token. A repository outside the allowed organisation is reported exactly like one that does not exist. */
+export async function getRepository(token: string, repoId: string, org: string, deps: Deps = {}): Promise<DocsRepository> {
+  if (!GITHUB_ID.test(repoId)) throw new PrismGithubError("not_found", 404);
+  const res = await get(`/repositories/${repoId}`, token, deps);
+  const r = parseRepo(await res.json().catch(() => null));
+  if (!r || r.id !== repoId || !inOrg(r, org)) throw new PrismGithubError("not_found", 404);
+  return r;
+}
+
+export type RepoTree = { entries: TreeEntry[]; empty: boolean; truncated: boolean };
+
+/** The whole tree of the default branch. An empty repository is `empty`, not an error; a tree GitHub cut short is `truncated` (never presented as complete). */
+export async function getTree(token: string, repoId: string, branch: string, deps: Deps = {}): Promise<RepoTree> {
+  try {
+    const res = await get(`/repositories/${repoId}/git/trees/${encodeURIComponent(branch)}?recursive=1`, token, deps);
+    const body = (await res.json().catch(() => null)) as { tree?: unknown; truncated?: unknown } | null;
+    if (!body || !Array.isArray(body.tree)) throw new PrismGithubError("rejected", 200);
+    return { entries: parseTreeEntries(body.tree), empty: false, truncated: body.truncated === true };
+  } catch (e) {
+    // GitHub answers 409 "Git Repository is empty" for a repository with no commits; 404 for a branch with no tree there.
+    if (e instanceof PrismGithubError && e.status === null) throw e;
+    if (e instanceof PrismGithubError && e.kind === "rejected" && (e.status === 409 || e.status === 422)) return { entries: [], empty: true, truncated: false };
+    throw e;
+  }
+}
+
+async function readCapped(res: Response, max: number): Promise<Buffer> {
+  const declared = Number(res.headers.get("content-length"));
+  if (Number.isFinite(declared) && declared > max) throw new PrismGithubError("rejected", 413);
+  const reader = res.body?.getReader();
+  if (!reader) return Buffer.alloc(0);
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    total += value.byteLength;
+    if (total > max) {
+      await reader.cancel().catch(() => undefined);
+      throw new PrismGithubError("rejected", 413);
+    }
+    chunks.push(value);
+  }
+  return Buffer.concat(chunks);
+}
+
+/** A file's raw bytes at the branch head. A folder (GitHub answers JSON) or a missing file is not_found. */
+export async function getRawFile(token: string, repoId: string, path: string, branch: string, maxBytes: number, deps: Deps = {}): Promise<Buffer> {
+  const encoded = path.split("/").map(encodeURIComponent).join("/");
+  const res = await get(`/repositories/${repoId}/contents/${encoded}?ref=${encodeURIComponent(branch)}`, token, deps, "application/vnd.github.raw+json");
+  if ((res.headers.get("content-type") ?? "").includes("json")) throw new PrismGithubError("not_found", 404); // directory listing, symlink or submodule description
+  return readCapped(res, maxBytes);
+}
+
+/** A Markdown file as text, via the JSON contents answer so that its TYPE is known: only a regular file is read (a symlink, folder or submodule is not_found). */
+export async function getTextFile(token: string, repoId: string, path: string, branch: string, deps: Deps = {}): Promise<string> {
+  const encoded = path.split("/").map(encodeURIComponent).join("/");
+  const res = await get(`/repositories/${repoId}/contents/${encoded}?ref=${encodeURIComponent(branch)}`, token, deps);
+  const body = (await res.json().catch(() => null)) as { type?: unknown; encoding?: unknown; content?: unknown; size?: unknown } | null;
+  if (!body || Array.isArray(body) || body.type !== "file") throw new PrismGithubError("not_found", 404);
+  if (typeof body.size === "number" && body.size > MAX_DOC_BYTES) throw new PrismGithubError("rejected", 413);
+  if (body.encoding !== "base64" || typeof body.content !== "string") throw new PrismGithubError("rejected", 413); // encoding "none": larger than the API inlines
+  return Buffer.from(body.content, "base64").toString("utf8");
+}

@@ -1,0 +1,103 @@
+import { PrismGithubError } from "../github/errors";
+import { loadDocsAuthConfig, type UserAuthConfig } from "./credentials";
+import { docsInstallation } from "./installation";
+import { markNeedsReconnect, markOk, userToken } from "./connection";
+import { getRawFile, getRepository, getTextFile, getTree, MAX_IMAGE_BYTES, type DocsRepository, type Deps, type RepoTree } from "./github";
+import { embeddedImagePaths } from "./references";
+import { imageContentType, isMarkdownPath, safeRepoPath } from "./paths";
+
+// The one door GitHub Docs uses for every read: who is asking (their own token), which organisation and installation are allowed (server-side
+// configuration), and how a GitHub failure is shown. Every route and the page go through `withDocs`, so no read can skip a check.
+
+export type DocsFailure = { status: number; code: "not_configured" | "not_connected" | "reconnect" | "no_org_access" | "not_found" | "rate_limited" | "unavailable"; message: string; retryAfterSeconds?: number };
+const fail = (status: number, code: DocsFailure["code"], message: string, retryAfterSeconds?: number): { ok: false; failure: DocsFailure } => ({ ok: false, failure: { status, code, message, ...(retryAfterSeconds ? { retryAfterSeconds } : {}) } });
+
+export type DocsScope = {
+  org: string;
+  installationId: string;
+  cfg: UserAuthConfig;
+  /** What PRISM last recorded: does the installation hold Contents: read? A hint only (it can lag an owner's approval by one reconciliation); GitHub decides every read. */
+  contentsGranted: boolean;
+};
+
+/** The allowed organisation, its active installation and the saved credentials, or null when GitHub Docs is not set up. */
+export async function docsScope(): Promise<DocsScope | null> {
+  const cfg = await loadDocsAuthConfig();
+  if (!cfg.ok) return null;
+  const { org, installation } = await docsInstallation();
+  return installation ? { org, installationId: installation.installationId, cfg: cfg.config, contentsGranted: installation.contentsGranted } : null;
+}
+
+export function mapGithubError(e: unknown, where: "list" | "read"): DocsFailure {
+  if (e instanceof PrismGithubError) {
+    if (e.kind === "unauthorized") return { status: 401, code: "reconnect", message: "Your GitHub connection has expired or was revoked. Reconnect GitHub." };
+    if (e.kind === "rate_limited") return { status: 429, code: "rate_limited", message: "GitHub is rate limiting requests. Try again shortly.", ...(e.retryAfterSeconds ? { retryAfterSeconds: e.retryAfterSeconds } : {}) };
+    if (e.kind === "forbidden" || e.kind === "not_found") return where === "list" ? { status: 403, code: "no_org_access", message: "Your GitHub account cannot reach this organisation's installation." } : { status: 404, code: "not_found", message: "Not found." };
+  }
+  return { status: 502, code: "unavailable", message: "GitHub could not be reached. Try again shortly." };
+}
+
+export type DocsCtx = { token: string; scope: DocsScope; githubUserId: bigint };
+
+/**
+ * Run `fn` with this person's token. A 401 from GitHub triggers one refresh and one retry; if that is refused too the connection is marked
+ * needs_reconnect (so the next request, and the page, say "reconnect" without calling GitHub).
+ */
+export async function withDocs<T>(userId: number, where: "list" | "read", fn: (c: DocsCtx) => Promise<T>, opts: { fetch?: Deps["fetch"] } = {}): Promise<{ ok: true; value: T } | { ok: false; failure: DocsFailure }> {
+  const scope = await docsScope();
+  if (!scope) return fail(503, "not_configured", "GitHub Docs is not set up yet. An administrator must configure it.");
+  const run = async (force: boolean) => {
+    const t = await userToken(userId, scope.cfg, { forceRefresh: force, fetch: opts.fetch });
+    if (!t.ok) return t;
+    try {
+      return { ok: true as const, value: await fn({ token: t.token, scope, githubUserId: t.githubUserId }) };
+    } catch (e) {
+      return { ok: false as const, error: e };
+    }
+  };
+  let r = await run(false);
+  if ("error" in r && r.error instanceof PrismGithubError && r.error.kind === "unauthorized") r = await run(true);
+  if (r.ok) {
+    void markOk(userId).catch(() => undefined);
+    return { ok: true, value: r.value };
+  }
+  if ("reason" in r) {
+    if (r.reason === "not_connected") return fail(401, "not_connected", "Connect your GitHub account to read documents.");
+    if (r.reason === "needs_reconnect") return fail(401, "reconnect", "Your GitHub connection has expired or was revoked. Reconnect GitHub.");
+    return fail(502, "unavailable", "GitHub could not be reached. Try again shortly.");
+  }
+  const failure = mapGithubError(r.error, where);
+  if (failure.code === "reconnect") await markNeedsReconnect(userId);
+  return { ok: false, failure };
+}
+
+/** The repository the person asked for, proven readable by them and inside the allowed organisation, on its default branch. */
+export const repositoryFor = (c: DocsCtx, repoId: string, deps: Deps = {}): Promise<DocsRepository> => getRepository(c.token, repoId, c.scope.org, deps);
+
+export async function readTree(c: DocsCtx, repoId: string, deps: Deps = {}): Promise<{ repository: DocsRepository; tree: RepoTree }> {
+  const repository = await repositoryFor(c, repoId, deps);
+  return { repository, tree: await getTree(c.token, repository.id, repository.defaultBranch, deps) };
+}
+
+export type DocsInputError = "bad_path" | "not_markdown" | "not_image";
+
+/** Markdown only, enforced here for every caller (route and page): anything else is refused before GitHub is asked. */
+export function checkDocPath(path: unknown): { ok: true; path: string } | { ok: false; error: DocsInputError } {
+  const p = safeRepoPath(path);
+  if (!p) return { ok: false, error: "bad_path" };
+  return isMarkdownPath(p) ? { ok: true, path: p } : { ok: false, error: "not_markdown" };
+}
+
+export async function readDocument(c: DocsCtx, repoId: string, path: string, deps: Deps = {}): Promise<{ repository: DocsRepository; markdown: string }> {
+  const repository = await repositoryFor(c, repoId, deps);
+  return { repository, markdown: await getTextFile(c.token, repository.id, path, repository.defaultBranch, deps) };
+}
+
+/** An image is served only when the (authorised) document at `docPath` actually embeds it. */
+export async function readEmbeddedImage(c: DocsCtx, repoId: string, docPath: string, imagePath: string, deps: Deps = {}): Promise<{ bytes: Buffer; contentType: string } | null> {
+  const contentType = imageContentType(imagePath);
+  if (!contentType) return null;
+  const { repository, markdown } = await readDocument(c, repoId, docPath, deps);
+  if (!embeddedImagePaths(markdown, docPath).has(imagePath)) return null;
+  return { bytes: await getRawFile(c.token, repository.id, imagePath, repository.defaultBranch, MAX_IMAGE_BYTES, deps), contentType };
+}

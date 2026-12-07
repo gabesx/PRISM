@@ -1,0 +1,614 @@
+[
+  {
+    "viewport": "desktop",
+    "name": "count strip equals the API's counts",
+    "ok": true,
+    "detail": "ui 9/516 api 9/516"
+  },
+  {
+    "viewport": "desktop",
+    "name": "count scope = distinct issues in the form",
+    "ok": true,
+    "detail": "1296 vs 1296"
+  },
+  {
+    "viewport": "desktop",
+    "name": "epic rows' counts add up to the form's",
+    "ok": true,
+    "detail": ""
+  },
+  {
+    "viewport": "desktop",
+    "name": "Elapsed (24/7): counts unchanged",
+    "ok": true,
+    "detail": ""
+  },
+  {
+    "viewport": "desktop",
+    "name": "08:00–17:00: In Progress sub total = independent calc",
+    "ok": true,
+    "detail": "ui 1654.3 expected 1654.3"
+  },
+  {
+    "viewport": "desktop",
+    "name": "08:00–17:00: counts unchanged",
+    "ok": true,
+    "detail": ""
+  },
+  {
+    "viewport": "desktop",
+    "name": "09:00–18:00: In Progress sub total = independent calc",
+    "ok": true,
+    "detail": "ui 1656.8 expected 1656.8"
+  },
+  {
+    "viewport": "desktop",
+    "name": "09:00–18:00: counts unchanged",
+    "ok": true,
+    "detail": ""
+  },
+  {
+    "viewport": "desktop",
+    "name": "08:00–17:00 sub total is above zero in this dataset (the comparison is not vacuous)",
+    "ok": true,
+    "detail": "expected 1654.3"
+  },
+  {
+    "viewport": "desktop",
+    "name": "Custom 10:00–15:00: sub total = independent calc",
+    "ok": true,
+    "detail": "ui 920.2 expected 920.2"
+  },
+  {
+    "viewport": "desktop",
+    "name": "Custom start after end shows the alert and marks the inputs invalid",
+    "ok": true,
+    "detail": ""
+  },
+  {
+    "viewport": "desktop",
+    "name": "08-17 lunch=false holidays=true cuti=false: sub total = independent calc",
+    "ok": true,
+    "detail": "ui 1654.3 expected 1654.3"
+  },
+  {
+    "viewport": "desktop",
+    "name": "08-17 lunch=false holidays=true cuti=false: counts unchanged",
+    "ok": true,
+    "detail": ""
+  },
+  {
+    "viewport": "desktop",
+    "name": "08-17 lunch=true holidays=true cuti=false: sub total = independent calc",
+    "ok": true,
+    "detail": "ui 1470.4 expected 1470.4"
+  },
+  {
+    "viewport": "desktop",
+    "name": "08-17 lunch=true holidays=true cuti=false: counts unchanged",
+    "ok": true,
+    "detail": ""
+  },
+  {
+    "viewport": "desktop",
+    "name": "08-17 lunch=false holidays=false cuti=false: sub total = independent calc",
+    "ok": true,
+    "detail": "ui 1741 expected 1741"
+  },
+  {
+    "viewport": "desktop",
+    "name": "08-17 lunch=false holidays=false cuti=false: counts unchanged",
+    "ok": true,
+    "detail": ""
+  },
+  {
+    "viewport": "desktop",
+    "name": "08-17 lunch=false holidays=true cuti=true: sub total = independent calc",
+    "ok": true,
+    "detail": "ui 1648.6 expected 1648.6"
+  },
+  {
+    "viewport": "desktop",
+    "name": "08-17 lunch=false holidays=true cuti=true: counts unchanged",
+    "ok": true,
+    "detail": ""
+  },
+  {
+    "viewport": "desktop",
+    "name": "08-17 lunch=true holidays=true cuti=true: sub total = independent calc",
+    "ok": true,
+    "detail": "ui 1465.3 expected 1465.3"
+  },
+  {
+    "viewport": "desktop",
+    "name": "08-17 lunch=true holidays=true cuti=true: counts unchanged",
+    "ok": true,
+    "detail": ""
+  },
+  {
+    "viewport": "desktop",
+    "name": "cuti bersama is disabled while public holidays are not skipped",
+    "ok": true,
+    "detail": ""
+  },
+  {
+    "viewport": "desktop",
+    "name": "choice persists across a reload",
+    "ok": true,
+    "detail": ""
+  },
+  {
+    "viewport": "desktop",
+    "name": "a restored working-hours choice shows the In Progress figures without a click",
+    "ok": true,
+    "detail": ""
+  },
+  {
+    "viewport": "desktop",
+    "name": "the dataset gives a non-zero In Progress figure to compare (else every hour check is vacuous)",
+    "ok": true,
+    "detail": "epic hours 1074.88"
+  },
+  {
+    "viewport": "desktop",
+    "name": "popup shows the In Progress column by itself while a working-hours mode is chosen",
+    "ok": true,
+    "detail": ""
+  },
+  {
+    "viewport": "desktop",
+    "name": "popup subtitle carries the epic's counts",
+    "ok": true,
+    "detail": "Infra / All squads · 2026 · 12 issues · 0 story points · 1 in progress now · 3 h"
+  },
+  {
+    "viewport": "desktop",
+    "name": "popup total = independent calc for the epic",
+    "ok": true,
+    "detail": "ui 1074.88 expected 1074.88"
+  },
+  {
+    "viewport": "desktop",
+    "name": "popup issue rows add up to its total",
+    "ok": true,
+    "detail": "rows 1074.88 total 1074.88"
+  },
+  {
+    "viewport": "desktop",
+    "name": "popup footnote names the working window",
+    "ok": true,
+    "detail": ""
+  },
+  {
+    "viewport": "desktop",
+    "name": "Escape closes the popup",
+    "ok": true,
+    "detail": ""
+  },
+  {
+    "viewport": "desktop",
+    "name": "Tribe options carry member counts",
+    "ok": true,
+    "detail": "All tribes (201) | Commerce (3) | Commercial (22) | EM (4) | Finance (1) | Infra (3) | Logistics (2) | Operations (29) | No tribe (137)"
+  },
+  {
+    "viewport": "desktop",
+    "name": "No tribe lists exactly the API's members",
+    "ok": true,
+    "detail": "137 members"
+  },
+  {
+    "viewport": "desktop",
+    "name": "No tribe disables the squad filter",
+    "ok": true,
+    "detail": ""
+  },
+  {
+    "viewport": "desktop",
+    "name": "No tribe note is shown",
+    "ok": true,
+    "detail": ""
+  },
+  {
+    "viewport": "desktop",
+    "name": "No tribe In Progress count = API",
+    "ok": true,
+    "detail": "45 vs 45"
+  },
+  {
+    "viewport": "desktop",
+    "name": "named tribe shows its member count",
+    "ok": true,
+    "detail": ""
+  },
+  {
+    "viewport": "desktop",
+    "name": "All tribes = named tribes + No tribe (hours)",
+    "ok": true,
+    "detail": "all 35840.9"
+  },
+  {
+    "viewport": "desktop",
+    "name": "All tribes hours = sum of tribes and No tribe",
+    "ok": true,
+    "detail": "35840.9 vs 35840.9"
+  },
+  {
+    "viewport": "desktop",
+    "name": "All tribes In Progress count = sum of the parts",
+    "ok": true,
+    "detail": ""
+  },
+  {
+    "viewport": "desktop",
+    "name": "Tab moves from one mode button to the next",
+    "ok": true,
+    "detail": "08:00–17:00"
+  },
+  {
+    "viewport": "desktop",
+    "name": "Enter selects the focused mode",
+    "ok": true,
+    "detail": ""
+  },
+  {
+    "viewport": "desktop",
+    "name": "Space operates the keyboard-focused custom mode",
+    "ok": true,
+    "detail": ""
+  },
+  {
+    "viewport": "desktop",
+    "name": "every select and input has an accessible name",
+    "ok": true,
+    "detail": "0 unnamed"
+  },
+  {
+    "viewport": "desktop",
+    "name": "the count strip is a labelled region",
+    "ok": true,
+    "detail": ""
+  },
+  {
+    "viewport": "desktop",
+    "name": "loading state: status region announces Loading…",
+    "ok": true,
+    "detail": ""
+  },
+  {
+    "viewport": "desktop",
+    "name": "error state shows the server's message in an alert",
+    "ok": true,
+    "detail": ""
+  },
+  {
+    "viewport": "desktop",
+    "name": "error state hides the count strip",
+    "ok": true,
+    "detail": ""
+  },
+  {
+    "viewport": "desktop",
+    "name": "empty state says there are no assigned issues",
+    "ok": true,
+    "detail": ""
+  },
+  {
+    "viewport": "desktop",
+    "name": "empty state shows zero counts, not blanks",
+    "ok": true,
+    "detail": ""
+  },
+  {
+    "viewport": "desktop",
+    "name": "no horizontal page scroll",
+    "ok": true,
+    "detail": "overflow 0px"
+  },
+  {
+    "viewport": "mobile",
+    "name": "count strip equals the API's counts",
+    "ok": true,
+    "detail": "ui 9/516 api 9/516"
+  },
+  {
+    "viewport": "mobile",
+    "name": "count scope = distinct issues in the form",
+    "ok": true,
+    "detail": "1296 vs 1296"
+  },
+  {
+    "viewport": "mobile",
+    "name": "epic rows' counts add up to the form's",
+    "ok": true,
+    "detail": ""
+  },
+  {
+    "viewport": "mobile",
+    "name": "Elapsed (24/7): counts unchanged",
+    "ok": true,
+    "detail": ""
+  },
+  {
+    "viewport": "mobile",
+    "name": "08:00–17:00: In Progress sub total = independent calc",
+    "ok": true,
+    "detail": "ui 1654.3 expected 1654.3"
+  },
+  {
+    "viewport": "mobile",
+    "name": "08:00–17:00: counts unchanged",
+    "ok": true,
+    "detail": ""
+  },
+  {
+    "viewport": "mobile",
+    "name": "09:00–18:00: In Progress sub total = independent calc",
+    "ok": true,
+    "detail": "ui 1656.8 expected 1656.8"
+  },
+  {
+    "viewport": "mobile",
+    "name": "09:00–18:00: counts unchanged",
+    "ok": true,
+    "detail": ""
+  },
+  {
+    "viewport": "mobile",
+    "name": "08:00–17:00 sub total is above zero in this dataset (the comparison is not vacuous)",
+    "ok": true,
+    "detail": "expected 1654.3"
+  },
+  {
+    "viewport": "mobile",
+    "name": "Custom 10:00–15:00: sub total = independent calc",
+    "ok": true,
+    "detail": "ui 920.2 expected 920.2"
+  },
+  {
+    "viewport": "mobile",
+    "name": "Custom start after end shows the alert and marks the inputs invalid",
+    "ok": true,
+    "detail": ""
+  },
+  {
+    "viewport": "mobile",
+    "name": "08-17 lunch=false holidays=true cuti=false: sub total = independent calc",
+    "ok": true,
+    "detail": "ui 1654.3 expected 1654.3"
+  },
+  {
+    "viewport": "mobile",
+    "name": "08-17 lunch=false holidays=true cuti=false: counts unchanged",
+    "ok": true,
+    "detail": ""
+  },
+  {
+    "viewport": "mobile",
+    "name": "08-17 lunch=true holidays=true cuti=false: sub total = independent calc",
+    "ok": true,
+    "detail": "ui 1470.4 expected 1470.4"
+  },
+  {
+    "viewport": "mobile",
+    "name": "08-17 lunch=true holidays=true cuti=false: counts unchanged",
+    "ok": true,
+    "detail": ""
+  },
+  {
+    "viewport": "mobile",
+    "name": "08-17 lunch=false holidays=false cuti=false: sub total = independent calc",
+    "ok": true,
+    "detail": "ui 1741 expected 1741"
+  },
+  {
+    "viewport": "mobile",
+    "name": "08-17 lunch=false holidays=false cuti=false: counts unchanged",
+    "ok": true,
+    "detail": ""
+  },
+  {
+    "viewport": "mobile",
+    "name": "08-17 lunch=false holidays=true cuti=true: sub total = independent calc",
+    "ok": true,
+    "detail": "ui 1648.6 expected 1648.6"
+  },
+  {
+    "viewport": "mobile",
+    "name": "08-17 lunch=false holidays=true cuti=true: counts unchanged",
+    "ok": true,
+    "detail": ""
+  },
+  {
+    "viewport": "mobile",
+    "name": "08-17 lunch=true holidays=true cuti=true: sub total = independent calc",
+    "ok": true,
+    "detail": "ui 1465.3 expected 1465.3"
+  },
+  {
+    "viewport": "mobile",
+    "name": "08-17 lunch=true holidays=true cuti=true: counts unchanged",
+    "ok": true,
+    "detail": ""
+  },
+  {
+    "viewport": "mobile",
+    "name": "cuti bersama is disabled while public holidays are not skipped",
+    "ok": true,
+    "detail": ""
+  },
+  {
+    "viewport": "mobile",
+    "name": "choice persists across a reload",
+    "ok": true,
+    "detail": ""
+  },
+  {
+    "viewport": "mobile",
+    "name": "a restored working-hours choice shows the In Progress figures without a click",
+    "ok": true,
+    "detail": ""
+  },
+  {
+    "viewport": "mobile",
+    "name": "the dataset gives a non-zero In Progress figure to compare (else every hour check is vacuous)",
+    "ok": true,
+    "detail": "epic hours 1074.88"
+  },
+  {
+    "viewport": "mobile",
+    "name": "popup shows the In Progress column by itself while a working-hours mode is chosen",
+    "ok": true,
+    "detail": ""
+  },
+  {
+    "viewport": "mobile",
+    "name": "popup subtitle carries the epic's counts",
+    "ok": true,
+    "detail": "Infra / All squads · 2026 · 12 issues · 0 story points · 1 in progress now · 3 h"
+  },
+  {
+    "viewport": "mobile",
+    "name": "popup total = independent calc for the epic",
+    "ok": true,
+    "detail": "ui 1074.88 expected 1074.88"
+  },
+  {
+    "viewport": "mobile",
+    "name": "popup issue rows add up to its total",
+    "ok": true,
+    "detail": "rows 1074.88 total 1074.88"
+  },
+  {
+    "viewport": "mobile",
+    "name": "popup footnote names the working window",
+    "ok": true,
+    "detail": ""
+  },
+  {
+    "viewport": "mobile",
+    "name": "Escape closes the popup",
+    "ok": true,
+    "detail": ""
+  },
+  {
+    "viewport": "mobile",
+    "name": "Tribe options carry member counts",
+    "ok": true,
+    "detail": "All tribes (201) | Commerce (3) | Commercial (22) | EM (4) | Finance (1) | Infra (3) | Logistics (2) | Operations (29) | No tribe (137)"
+  },
+  {
+    "viewport": "mobile",
+    "name": "No tribe lists exactly the API's members",
+    "ok": true,
+    "detail": "137 members"
+  },
+  {
+    "viewport": "mobile",
+    "name": "No tribe disables the squad filter",
+    "ok": true,
+    "detail": ""
+  },
+  {
+    "viewport": "mobile",
+    "name": "No tribe note is shown",
+    "ok": true,
+    "detail": ""
+  },
+  {
+    "viewport": "mobile",
+    "name": "No tribe In Progress count = API",
+    "ok": true,
+    "detail": "45 vs 45"
+  },
+  {
+    "viewport": "mobile",
+    "name": "named tribe shows its member count",
+    "ok": true,
+    "detail": ""
+  },
+  {
+    "viewport": "mobile",
+    "name": "All tribes = named tribes + No tribe (hours)",
+    "ok": true,
+    "detail": "all 35840.9"
+  },
+  {
+    "viewport": "mobile",
+    "name": "All tribes hours = sum of tribes and No tribe",
+    "ok": true,
+    "detail": "35840.9 vs 35840.9"
+  },
+  {
+    "viewport": "mobile",
+    "name": "All tribes In Progress count = sum of the parts",
+    "ok": true,
+    "detail": ""
+  },
+  {
+    "viewport": "mobile",
+    "name": "Tab moves from one mode button to the next",
+    "ok": true,
+    "detail": "08:00–17:00"
+  },
+  {
+    "viewport": "mobile",
+    "name": "Enter selects the focused mode",
+    "ok": true,
+    "detail": ""
+  },
+  {
+    "viewport": "mobile",
+    "name": "Space operates the keyboard-focused custom mode",
+    "ok": true,
+    "detail": ""
+  },
+  {
+    "viewport": "mobile",
+    "name": "every select and input has an accessible name",
+    "ok": true,
+    "detail": "0 unnamed"
+  },
+  {
+    "viewport": "mobile",
+    "name": "the count strip is a labelled region",
+    "ok": true,
+    "detail": ""
+  },
+  {
+    "viewport": "mobile",
+    "name": "loading state: status region announces Loading…",
+    "ok": true,
+    "detail": ""
+  },
+  {
+    "viewport": "mobile",
+    "name": "error state shows the server's message in an alert",
+    "ok": true,
+    "detail": ""
+  },
+  {
+    "viewport": "mobile",
+    "name": "error state hides the count strip",
+    "ok": true,
+    "detail": ""
+  },
+  {
+    "viewport": "mobile",
+    "name": "empty state says there are no assigned issues",
+    "ok": true,
+    "detail": ""
+  },
+  {
+    "viewport": "mobile",
+    "name": "empty state shows zero counts, not blanks",
+    "ok": true,
+    "detail": ""
+  },
+  {
+    "viewport": "mobile",
+    "name": "no horizontal page scroll",
+    "ok": true,
+    "detail": "overflow 0px"
+  }
+]

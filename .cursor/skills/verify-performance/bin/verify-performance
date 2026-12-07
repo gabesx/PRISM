@@ -1,0 +1,204 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+SKILL_DIR="$(cd "$(dirname "$0")/.." && pwd)"
+REPO_ROOT="$(cd "$SKILL_DIR/../../.." && pwd)"
+ARTIFACTS="$SKILL_DIR/artifacts"
+PIDFILE="$ARTIFACTS/.verify-next.pid"
+COOKIE_JAR="$ARTIFACTS/.session.cookies"
+PORT="${VERIFY_PORT:-3017}"
+BASE="http://127.0.0.1:${PORT}"
+EMAIL="${VERIFY_EMAIL:-admin@example.id}"
+PASSWORD="${VERIFY_PASSWORD:-password123}"
+LOGFILE="$ARTIFACTS/.verify-next.log"
+
+mkdir -p "$ARTIFACTS"
+
+die() { echo "verify-performance: $*" >&2; exit 1; }
+
+our_pid() {
+  if [[ -f "$PIDFILE" ]]; then
+    cat "$PIDFILE"
+  fi
+}
+
+pid_alive() {
+  local pid="$1"
+  [[ -n "$pid" ]] && kill -0 "$pid" 2>/dev/null
+}
+
+port_owner_pid() {
+  lsof -nP -iTCP:"$PORT" -sTCP:LISTEN -t 2>/dev/null | head -n 1 || true
+}
+
+cmd_launch() {
+  local existing
+  existing="$(our_pid)"
+  if pid_alive "${existing:-}"; then
+    echo "already running pid $existing on $BASE"
+    cmd_doctor
+    return 0
+  fi
+  local occupant
+  occupant="$(port_owner_pid)"
+  if [[ -n "$occupant" ]]; then
+    die "port $PORT is in use by pid $occupant (not our verify instance). Pick another VERIFY_PORT or free the port."
+  fi
+  rm -f "$PIDFILE" "$COOKIE_JAR" "$ARTIFACTS/.verify-next.listeners"
+  python3 - "$REPO_ROOT" "$PORT" "$LOGFILE" "$PIDFILE" <<'PY'
+import os, subprocess, sys
+root, port, logfile, pidfile = sys.argv[1:]
+os.chdir(root)
+with open(os.devnull, "r") as devnull, open(logfile, "ab") as log:
+    proc = subprocess.Popen(
+        ["npm", "run", "dev", "--", "-p", port],
+        stdin=devnull,
+        stdout=log,
+        stderr=subprocess.STDOUT,
+        start_new_session=True,
+        cwd=root,
+    )
+open(pidfile, "w").write(str(proc.pid))
+PY
+  echo "started pid $(cat "$PIDFILE") — waiting for $BASE/login"
+  local i pid
+  pid="$(cat "$PIDFILE")"
+  for i in $(seq 1 60); do
+    if curl -sf -o /dev/null "$BASE/login"; then
+      port_owner_pid >"$ARTIFACTS/.verify-next.listeners" || true
+      echo "ready $BASE"
+      return 0
+    fi
+    if ! pid_alive "$pid"; then
+      die "dev server exited. last log lines:\n$(tail -n 40 "$LOGFILE")"
+    fi
+    sleep 1
+  done
+  die "timed out waiting for $BASE/login. last log lines:\n$(tail -n 40 "$LOGFILE")"
+}
+
+cmd_doctor() {
+  local pid
+  pid="$(our_pid)"
+  pid_alive "${pid:-}" || die "no live verify process (pidfile=$PIDFILE). Run launch."
+  local occupant
+  occupant="$(port_owner_pid)"
+  [[ "$occupant" == "$pid" ]] || [[ -n "$occupant" ]] || die "nothing listening on $PORT"
+  local login_code html
+  login_code="$(curl -sS -o "$ARTIFACTS/.doctor-login.html" -w "%{http_code}" "$BASE/login")"
+  [[ "$login_code" == "200" ]] || die "GET /login returned $login_code"
+  html="$(cat "$ARTIFACTS/.doctor-login.html")"
+  echo "$html" | grep -q "Performance Dashboard" || die "/login HTML missing heading Performance Dashboard"
+  echo "$html" | grep -q 'id="email"' || die "/login HTML missing #email"
+  local perf_code
+  perf_code="$(curl -sS -o /dev/null -w "%{http_code}" -D "$ARTIFACTS/.doctor-perf.headers" "$BASE/performance")"
+  grep -qi "location: .*login" "$ARTIFACTS/.doctor-perf.headers" || die "unauthenticated GET /performance did not redirect to login (http $perf_code)"
+  echo "doctor ok"
+  echo "  url     $BASE"
+  echo "  pid     $pid"
+  echo "  email   $EMAIL"
+  echo "  repo    $REPO_ROOT"
+}
+
+cmd_login() {
+  cmd_doctor >/dev/null
+  rm -f "$COOKIE_JAR"
+  local body code
+  code="$(curl -sS -c "$COOKIE_JAR" -o "$ARTIFACTS/.login.json" -w "%{http_code}" \
+    -H "Content-Type: application/json" \
+    -X POST "$BASE/api/auth/login" \
+    -d "{\"email\":\"$EMAIL\",\"password\":\"$PASSWORD\"}")"
+  body="$(cat "$ARTIFACTS/.login.json")"
+  if [[ "$code" != "200" ]]; then
+    die "login failed HTTP $code body=$body (set VERIFY_EMAIL / VERIFY_PASSWORD if the seed password was changed)"
+  fi
+  echo "$body" | grep -q '"success":true' || die "login JSON not success: $body"
+  echo "login ok as $EMAIL"
+  if echo "$body" | grep -q '"must_change_password":true'; then
+    echo "must_change_password=true — Engineering pages redirect to /settings/account until the user changes it. Do not change it in this run."
+  fi
+}
+
+require_cookie() {
+  [[ -f "$COOKIE_JAR" ]] || die "no cookie jar. Run login."
+}
+
+cmd_get() {
+  local path="${1:-}"
+  local out="${2:-}"
+  [[ -n "$path" && -n "$out" ]] || die "usage: get <path> <outfile>"
+  require_cookie
+  mkdir -p "$(dirname "$out")"
+  local code effective
+  effective="$(curl -sS -b "$COOKIE_JAR" -c "$COOKIE_JAR" -o "$out" -w "%{http_code} %{url_effective}" -L "$BASE$path")"
+  code="${effective%% *}"
+  local url="${effective#* }"
+  echo "GET $path -> $code $url ($out)"
+  [[ "$code" == "200" ]] || die "GET $path returned $code"
+  if [[ "$path" != /login* ]] && echo "$url" | grep -q '/login'; then
+    die "GET $path landed on login ($url). Session missing or must_change_password."
+  fi
+  if [[ "$path" != /login* ]] && grep -q "Sign in to continue" "$out"; then
+    die "GET $path returned the login page. Session missing or expired."
+  fi
+}
+
+cmd_api() {
+  local path="${1:-}"
+  local out="${2:-}"
+  [[ -n "$path" && -n "$out" ]] || die "usage: api <path> <outfile>"
+  require_cookie
+  mkdir -p "$(dirname "$out")"
+  local code
+  code="$(curl -sS -b "$COOKIE_JAR" -c "$COOKIE_JAR" -o "$out" -w "%{http_code}" "$BASE$path")"
+  echo "GET $path -> $code ($out)"
+  [[ "$code" == "200" ]] || die "GET $path returned $code"
+}
+
+stop_pid() {
+  local pid="$1"
+  pid_alive "$pid" || return 0
+  pkill -P "$pid" 2>/dev/null || true
+  kill "$pid" 2>/dev/null || true
+  local i
+  for i in $(seq 1 20); do
+    pid_alive "$pid" || return 0
+    sleep 0.2
+  done
+  kill -9 "$pid" 2>/dev/null || true
+}
+
+cmd_cleanup() {
+  local pid
+  pid="$(our_pid)"
+  if pid_alive "${pid:-}"; then
+    stop_pid "$pid"
+    echo "stopped pid $pid"
+  else
+    echo "no live verify pid"
+  fi
+  if [[ -f "$ARTIFACTS/.verify-next.listeners" ]]; then
+    local listener
+    while read -r listener; do
+      [[ -n "$listener" ]] || continue
+      stop_pid "$listener"
+    done <"$ARTIFACTS/.verify-next.listeners"
+  fi
+  rm -f "$PIDFILE" "$COOKIE_JAR" "$ARTIFACTS/.verify-next.listeners"
+  echo "cleanup done (artifacts preserved under $ARTIFACTS)"
+}
+
+cmd="${1:-}"
+shift || true
+case "$cmd" in
+  launch) cmd_launch "$@" ;;
+  doctor) cmd_doctor "$@" ;;
+  login) cmd_login "$@" ;;
+  get) cmd_get "$@" ;;
+  api) cmd_api "$@" ;;
+  cleanup) cmd_cleanup "$@" ;;
+  *)
+    echo "usage: verify-performance launch|doctor|login|get|api|cleanup" >&2
+    exit 2
+    ;;
+esac

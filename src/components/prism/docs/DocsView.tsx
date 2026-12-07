@@ -1,0 +1,202 @@
+import Link from "next/link";
+import { notFound } from "next/navigation";
+import { prismPageUser } from "@/lib/prism/gate";
+import { connectionState } from "@/lib/prism/docs/connection";
+import { listUserRepositories } from "@/lib/prism/docs/github";
+import { buildTree, isOpenableIn, nearestVisibleDir, safeRepoPath, visibleEntries, type DocsTab, type TreeEntry } from "@/lib/prism/docs/paths";
+import { checkDocPath, docsScope, readDocument, readTree, withDocs, type DocsFailure } from "@/lib/prism/docs/service";
+import { isGithubId } from "@/lib/prism/constants";
+import DocMarkdown, { docHref } from "./DocMarkdown";
+import { docsLinkingEnabled } from "@/lib/prism/flags";
+import DocsWorkspace from "./DocsWorkspace";
+import FileTree from "./FileTree";
+import RepoPicker from "./RepoPicker";
+
+type SP = Record<string, string | string[] | undefined>;
+const one = (v: string | string[] | undefined) => (Array.isArray(v) ? v[0] : v);
+
+const CONNECT_ERRORS: Record<string, string> = {
+  state: "The connection attempt expired or did not match this browser. Try again.",
+  denied: "GitHub authorization was cancelled.",
+  not_configured: "GitHub Docs is not set up yet. An administrator must configure it.",
+  disabled: "Linking GitHub accounts is switched off right now.",
+  github_account_in_use: "That GitHub account is already connected to another PRISM user.",
+  exchange_failed: "GitHub could not complete the connection. Try again.",
+};
+
+const Pad = ({ children }: { children: React.ReactNode }) => <div className="mx-auto max-w-3xl space-y-4 p-4 sm:p-6">{children}</div>;
+
+function Panel({ title, children }: { title: string; children?: React.ReactNode }) {
+  return (
+    <div className="rounded-xl border border-slate-200 bg-white p-6">
+      <h1 className="text-base font-semibold text-slate-900">{title}</h1>
+      {children && <div className="mt-2 space-y-3 text-sm text-slate-600">{children}</div>}
+    </div>
+  );
+}
+// Linking happens in one place: My account > Integrations. A plain link on purpose; the connect route itself is started from there.
+const ConnectLink = ({ label }: { label: string }) => (
+  <Link href="/settings/account?tab=integrations" className="inline-block rounded-lg bg-slate-900 px-3 py-2 text-sm font-medium text-white hover:bg-slate-700 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500">
+    {label}
+  </Link>
+);
+
+function FailurePanel({ f, contentsHint }: { f: DocsFailure; contentsHint?: boolean }) {
+  if (f.code === "reconnect" || f.code === "not_connected") {
+    return (
+      <Panel title={f.code === "reconnect" ? "Reconnect GitHub" : "Connect GitHub"}>
+        <p>{f.message}</p>
+        <ConnectLink label={f.code === "reconnect" ? "Open My account to reconnect" : "Link GitHub in My account"} />
+      </Panel>
+    );
+  }
+  if (f.code === "not_found") {
+    return (
+      <Panel title="Not found">
+        <p>This repository or document does not exist, or you no longer have access to it on GitHub.</p>
+        {contentsHint && <p className="text-xs text-amber-700">If every document fails like this, the PRISM GitHub App may not have the Contents: read permission yet. An organisation owner has to approve it.</p>}
+      </Panel>
+    );
+  }
+  return <Panel title={f.code === "rate_limited" ? "GitHub is busy" : f.code === "no_org_access" ? "No access" : "Unavailable"}><p>{f.message}</p></Panel>;
+}
+
+export type DocsViewProps = { repoId?: string; docSegments?: string[]; searchParams: Promise<SP> };
+
+export default async function DocsView({ repoId, docSegments, searchParams }: DocsViewProps) {
+  const user = await prismPageUser(); // the layout checks this too, but it does not re-run on a client-side navigation
+  if (!user) notFound();
+  const sp = await searchParams;
+
+  if (repoId !== undefined && !isGithubId(repoId)) notFound();
+  const doc = docSegments?.length ? checkDocPath(docSegments.join("/")) : null;
+
+  const flash = one(sp.connect_error);
+  const notice = flash ? <p role="alert" className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-800">{CONNECT_ERRORS[flash] ?? "Could not connect GitHub."}</p> : one(sp.connected) ? <p role="status" className="rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-sm text-emerald-800">GitHub connected.</p> : null;
+
+  const scope = await docsScope();
+  if (!scope) {
+    return <Pad>{notice}<Panel title="GitHub Docs is not set up"><p>An administrator can finish the setup in Settings &gt; GitHub (&quot;GitHub Docs (PRISM GitHub App)&quot;), where the remaining steps are listed.</p></Panel></Pad>;
+  }
+  const linking = await docsLinkingEnabled();
+  const conn = await connectionState(user.id);
+  if (conn.status === "none") return <Pad>{notice}<Panel title="Connect GitHub">{linking ? <><p>Link your GitHub account in My account &gt; Integrations to read the Markdown documents of the repositories you can access. PRISM only reads: it never changes anything on GitHub.</p><ConnectLink label="Link GitHub in My account" /></> : <p>GitHub Docs needs each person to link their own GitHub account, and linking is switched off right now. An administrator can switch it on in Settings &gt; GitHub.</p>}</Panel></Pad>;
+  if (conn.status === "needs_reconnect") return <Pad>{notice}{linking ? <FailurePanel f={{ status: 401, code: "reconnect", message: "Your GitHub connection has expired or was revoked." }} /> : <Panel title="GitHub link expired"><p>Your GitHub link has expired or was revoked, and linking is switched off right now. An administrator can switch it on in Settings &gt; GitHub.</p></Panel>}</Pad>;
+
+  const repos = await withDocs(user.id, "list", (c) => listUserRepositories(c.token, c.scope.installationId, c.scope.org));
+  if (!repos.ok) return <Pad>{notice}<FailurePanel f={repos.failure} /></Pad>;
+  const list = repos.value.repositories;
+
+  const accountPill = (
+    <Link href="/settings/account?tab=integrations" title="Manage your GitHub link in My account" className="inline-flex items-center gap-1.5 rounded-full border border-slate-200 bg-white px-2.5 py-1 text-xs font-medium text-slate-700 shadow-sm hover:bg-slate-50 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500">
+      <span aria-hidden="true" className="h-2 w-2 rounded-full bg-emerald-500" />
+      <span className="hidden sm:inline">Connected as</span> <strong className="font-semibold text-slate-900">@{conn.githubLogin}</strong>
+      <span className="hidden text-emerald-700 md:inline">· Read-only</span>
+    </Link>
+  );
+  const pickerRepos = list.map((r) => ({ id: r.id, fullName: r.fullName }));
+  const header = (
+    <div className="flex flex-wrap items-center justify-between gap-3">
+      <div className="w-72 max-w-full"><RepoPicker repositories={pickerRepos} selected={repoId ?? null} /></div>
+      {accountPill}
+    </div>
+  );
+  const incomplete = !repos.value.complete && <p role="status" className="text-xs text-amber-700">The repository list is incomplete (too many repositories). Some may be missing.</p>;
+
+  if (!repoId) {
+    return (
+      <div>
+        <div className="space-y-2 px-4 empty:hidden">{notice}{incomplete}</div>
+        <DocsWorkspace
+          account={accountPill}
+          crumbs={null}
+          hasDoc={false}
+          files={<div className="space-y-2.5 bg-white p-3"><RepoPicker repositories={pickerRepos} selected={null} /></div>}
+        >
+          <Panel title="GitHub Docs">{list.length === 0 ? <p>No repository of this organisation is available to your GitHub account through the PRISM GitHub App.</p> : <p>Select a repository to read its Markdown documents.</p>}</Panel>
+        </DocsWorkspace>
+      </div>
+    );
+  }
+  if (!list.some((r) => r.id === repoId)) notFound(); // not one of THIS person's repositories (the tree read would refuse it as well)
+  if (docSegments?.length && !doc?.ok) {
+    return <Pad>{header}<Panel title={doc && doc.error === "not_markdown" ? "Only Markdown files can be opened" : "Not found"}><p>{doc && doc.error === "not_markdown" ? "GitHub Docs previews .md files only." : "This document does not exist."}</p></Panel></Pad>;
+  }
+
+  const [treeRes, docRes] = await Promise.all([
+    withDocs(user.id, "read", (c) => readTree(c, repoId)),
+    doc?.ok ? withDocs(user.id, "read", (c) => readDocument(c, repoId, doc.path)) : Promise.resolve(null),
+  ]);
+  if (!treeRes.ok) return <Pad>{header}<FailurePanel f={treeRes.failure} contentsHint={!scope.contentsGranted} /></Pad>;
+  const { repository, tree } = treeRes.value;
+  const entries: TreeEntry[] = tree.entries;
+
+  const tab: DocsTab = one(sp.tab) === "files" ? "files" : "docs";
+  const dirParam = one(sp.dir);
+  const wanted = dirParam !== undefined ? (safeRepoPath(dirParam) ?? "") : doc?.ok && doc.path.includes("/") ? doc.path.slice(0, doc.path.lastIndexOf("/")) : "";
+  const dir = nearestVisibleDir(entries, tab, wanted);
+
+  const link = (over: { tab?: DocsTab; dir?: string; path?: string | null }) => {
+    const t = over.tab ?? tab;
+    const d = over.dir ?? dir;
+    const path = over.path === undefined ? (doc?.ok ? doc.path : null) : over.path;
+    const q = new URLSearchParams();
+    if (t === "files") q.set("tab", "files");
+    if (d) q.set("dir", d);
+    const base = path ? docHref(repository.id, path) : `/prism/docs/${repository.id}`;
+    return q.size ? `${base}?${q.toString()}` : base;
+  };
+
+  const openable = new Set(entries.filter((e) => e.openable).map((e) => e.path));
+  const docOk = doc?.ok && isOpenableIn(entries, doc.path);
+  const activePath = doc?.ok ? doc.path : null;
+  // Folders that start open: the top level, the ancestors of the open document, and the chosen folder with its ancestors.
+  const openDirs = new Set<string>();
+  for (const base of [activePath ? activePath.slice(0, Math.max(0, activePath.lastIndexOf("/"))) : "", dir]) {
+    for (let d = base; d; d = d.includes("/") ? d.slice(0, d.lastIndexOf("/")) : "") openDirs.add(d);
+  }
+  const nodes = buildTree(visibleEntries(entries, tab));
+  for (const n of nodes) if (n.kind === "folder") openDirs.add(n.path); // the top level starts open, so the files are visible at a glance
+
+  const files = (
+    <>
+      <div className="space-y-2.5 border-b border-slate-200 bg-white p-3">
+        <RepoPicker repositories={pickerRepos} selected={repository.id} branch={repository.defaultBranch} />
+        <div role="tablist" aria-label="View" className="grid grid-cols-2 rounded-xl border border-slate-200/70 bg-slate-100 p-1">
+          {(["docs", "files"] as const).map((t) => (
+            <Link key={t} role="tab" aria-selected={tab === t} href={link({ tab: t, dir: nearestVisibleDir(entries, t, dir) })} className={`rounded-lg px-2 py-1.5 text-center text-xs font-medium focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 ${tab === t ? "bg-white text-slate-900 shadow-sm" : "text-slate-600 hover:text-slate-900"}`}>
+              {t === "docs" ? <>Docs <span className="font-mono text-[10px] text-slate-400">.md</span></> : "All files"}
+            </Link>
+          ))}
+        </div>
+      </div>
+      {tree.truncated && <p role="status" className="mx-3 mt-2.5 rounded-xl border border-amber-200 bg-amber-50 p-3 text-[11px] leading-snug text-amber-900"><strong>Incomplete tree:</strong> GitHub returned an incomplete file tree for this very large repository. Some files and folders are missing.</p>}
+      <div className="min-h-0 flex-1 overflow-y-auto p-2.5">
+        {nodes.length === 0 ? <p className="px-2 py-6 text-center text-xs text-slate-500">{tree.empty ? "This repository is empty." : tab === "docs" ? "No Markdown documents in this repository." : "This folder is empty."}</p> : <FileTree nodes={nodes} activePath={activePath} open={openDirs} href={(path) => link({ path })} />}
+      </div>
+      <p className="flex items-center justify-between gap-2 border-t border-slate-200 bg-white px-3 py-2 text-[11px] text-slate-400"><span className="truncate">{tab === "docs" ? "Showing .md files only" : "Only .md files can be opened"}</span></p>
+    </>
+  );
+
+  return (
+    <div>
+      <div className="space-y-2 px-4 empty:hidden">{notice}{incomplete}</div>
+      <DocsWorkspace
+        account={accountPill}
+        crumbs={{ repo: repository.fullName.split("/")[1], segments: doc?.ok ? doc.path.split("/") : [], branch: repository.defaultBranch }}
+        hasDoc={Boolean(doc?.ok && docOk && docRes?.ok)}
+        files={files}
+      >
+        {!doc ? (
+          <Panel title={repository.fullName}><p>{tree.empty ? "This repository has no commits yet." : "Pick a Markdown document from the list to read it."}</p><p className="text-xs text-slate-500">Branch: {repository.defaultBranch}</p></Panel>
+        ) : !docOk ? (
+          <Panel title="Not found"><p>That document is not in this repository&apos;s default branch.</p></Panel>
+        ) : docRes && !docRes.ok ? (
+          <FailurePanel f={docRes.failure} />
+        ) : docRes?.ok && doc.ok ? (
+          <DocMarkdown key={`${repository.id}:${doc.path}`} markdown={docRes.value.markdown} ctx={{ repoId: repository.id, docPath: doc.path, openable }} />
+        ) : null}
+      </DocsWorkspace>
+    </div>
+  );
+}

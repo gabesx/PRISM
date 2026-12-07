@@ -1,0 +1,136 @@
+@import "tailwindcss";
+
+:root {
+  --background: #f8fafc;
+  --foreground: #0f172a;
+
+  /* Motion tokens — strong custom curves (built-in CSS easings lack punch). */
+  --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+  --ease-in-out: cubic-bezier(0.77, 0, 0.175, 1);
+  --ease-spring: cubic-bezier(0.34, 1.56, 0.64, 1);
+}
+
+@theme inline {
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --font-sans: var(--font-geist-sans);
+  --font-mono: var(--font-geist-mono);
+
+  --ease-out: var(--ease-out);
+  --ease-in-out: var(--ease-in-out);
+  --ease-spring: var(--ease-spring);
+}
+
+/* The dashboard is light-themed; no dark-mode color flip. */
+body {
+  background: var(--background);
+  color: var(--foreground);
+  /* Use the loaded Geist font instead of falling back to Arial. */
+  font-family: var(--font-geist-sans), ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto,
+    Helvetica, Arial, sans-serif;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  text-rendering: optimizeLegibility;
+}
+
+body.col-resizing {
+  cursor: col-resize;
+  user-select: none;
+}
+
+/* ---- Entry animation --------------------------------------------------- */
+/* Gentle fade + rise for content mounting in (never from scale(0)). Cards set
+   --enter-delay inline for a subtle stagger. */
+@keyframes enter-rise {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.animate-enter {
+  animation: enter-rise 0.5s var(--ease-out) both;
+  animation-delay: var(--enter-delay, 0ms);
+}
+
+/* Shimmer for skeletons — feels faster than a plain pulse. */
+@keyframes shimmer {
+  100% {
+    transform: translateX(100%);
+  }
+}
+
+.skeleton-shimmer {
+  position: relative;
+  overflow: hidden;
+}
+
+.skeleton-shimmer::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  transform: translateX(-100%);
+  background: linear-gradient(
+    90deg,
+    transparent,
+    rgba(255, 255, 255, 0.65),
+    transparent
+  );
+  animation: shimmer 1.4s var(--ease-in-out) infinite;
+}
+
+/* ---- Accessibility: respect reduced-motion ----------------------------- */
+/* Keep opacity/color transitions (they aid comprehension); drop movement.
+   Restricting `transition-property` is what makes that true: the previous rule
+   zeroed `transition-duration` for everything, which killed the colour and
+   opacity fades this comment promised to keep — hover, focus and loading
+   states snapped, making the UI feel broken rather than calm. Movement is
+   dropped by removing transform/width/inset from the property list; the
+   surviving properties keep whatever duration the element already declared. */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    transition-property: opacity, color, background-color, border-color, fill,
+      stroke, box-shadow !important;
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    scroll-behavior: auto !important;
+  }
+
+  .animate-enter {
+    animation: none;
+    opacity: 1;
+    transform: none;
+  }
+
+  .skeleton-shimmer::after {
+    animation: none;
+  }
+}
+
+/* PRISM: syntax highlighting for code blocks in pull request text and diffs (highlight.js token classes, light theme). */
+.hljs { color: #24292f; background: transparent; }
+.hljs-comment, .hljs-quote { color: #6e7781; font-style: italic; }
+.hljs-keyword, .hljs-selector-tag, .hljs-literal, .hljs-built_in, .hljs-doctag { color: #cf222e; }
+.hljs-string, .hljs-regexp, .hljs-addition { color: #0a3069; }
+.hljs-number, .hljs-meta, .hljs-attr, .hljs-attribute { color: #0550ae; }
+.hljs-title, .hljs-section, .hljs-type, .hljs-class .hljs-title { color: #8250df; }
+.hljs-variable, .hljs-template-variable, .hljs-name, .hljs-selector-id, .hljs-selector-class, .hljs-symbol, .hljs-bullet { color: #953800; }
+.hljs-deletion { color: #82071e; background: #ffebe9; }
+.hljs-emphasis { font-style: italic; }
+.hljs-strong { font-weight: 700; }
+
+
+/* Modal <dialog>s: scrolling inside (or over the backdrop of) a dialog must not scroll the page behind it. */
+dialog:modal {
+  overscroll-behavior: contain;
+}
+dialog::backdrop {
+  overflow: hidden;
+  overscroll-behavior: contain;
+}
