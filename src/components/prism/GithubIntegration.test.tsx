@@ -11,7 +11,7 @@ describe("My account > Integrations > GitHub", () => {
   it("offers to link when set up and not linked, returning to this tab", () => {
     const out = html();
     expect(out).toContain("Link GitHub account");
-    expect(out).toContain("/api/prism/docs/connect?next=%2Fsettings%2Faccount%3Ftab%3Dintegrations");
+    expect(out).toContain("/api/prism/docs/connect?next=%2Fsettings%3Ftab%3Dintegrations");
     expect(out).not.toContain("Disconnect");
   });
   it("says so, and offers no link, when an administrator has not set GitHub Docs up", () => {

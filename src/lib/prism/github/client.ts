@@ -1,4 +1,4 @@
-import { BudgetExhausted, GithubClient, GithubHttpError, RateLimitPause, type FetchLike } from "@/lib/delivery/ingest/githubClient";
+import { BudgetExhausted, GithubClient, GithubHttpError, RateLimitPause, type FetchLike } from "@/lib/prism/github/httpClient";
 import { GITHUB_API_URL, MAX_REPOSITORY_PAGES } from "../constants";
 import { classifyFailure, PrismGithubError } from "./errors";
 

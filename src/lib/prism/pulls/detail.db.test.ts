@@ -25,7 +25,6 @@ const ENV = { PRISM_GITHUB_APP_ID: "424242", PRISM_GITHUB_APP_PRIVATE_KEY_B64: B
 const saved: Record<string, string | undefined> = {};
 let A: number, B: number;
 let me: { id: number };
-let other: { id: number };
 let gh: FakeGithub;
 let aId: number, bId: number;
 const sha = (c: string) => c.repeat(40).slice(0, 40);
@@ -53,7 +52,6 @@ beforeEach(async () => {
   A = await repo(5001, "alpha");
   B = await repo(5002, "bravo", "disabled"); // not readable: access is flat, so only an onboarded repository is visible
   me = await mkUser("Me");
-  other = await mkUser("Other");
   await upsertPullRequest(A, mapPullRequest(pr(1, { title: "Alpha change", headRefOid: sha("a"), body: "alpha body", updatedAt: iso(-1), createdAt: iso(-5), comments: { totalCount: 1 }, reviews: { totalCount: 1, nodes: [{ databaseId: 1, state: "APPROVED", submittedAt: iso(-1), author: { login: "Eve", __typename: "User", databaseId: 5 } }] } } as never))!);
   await upsertPullRequest(B, mapPullRequest(pr(1, { title: "Bravo secret", headRefOid: sha("b"), body: "bravo secret body", updatedAt: iso(-1), createdAt: iso(-5) } as never))!);
   aId = (await prisma.prismPullRequest.findFirstOrThrow({ where: { repositoryId: A } })).id;

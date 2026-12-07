@@ -36,9 +36,6 @@ async function add(repo: number, n: number, over: Parameters<typeof pr>[1] = {})
   const m = mapPullRequest(pr(n, { updatedAt: iso(-n), createdAt: iso(-n - 10), ...over }))!;
   await upsertPullRequest(repo, m);
 }
-async function grant(userId: number, repositoryId: number, level = "viewer") {
-  return Promise.resolve();
-}
 const nums = (r: { items: { number: number }[] }) => r.items.map((i) => i.number);
 const list = (q = "", extra: Partial<Parameters<typeof listPullRequests>[1]> = {}) => listPullRequests(me, { view: "all", q, ...extra });
 
@@ -50,8 +47,6 @@ beforeEach(async () => {
   B = await repo(5002, "bravo", "disabled"); // not readable: access is flat, so only an onboarded repository is visible
   C = await repo(5003, "charlie");
   me = await mkUser("Me");
-  await grant(me.id, A);
-  await grant(me.id, C);
   // alpha: 1 open (by alice, label bug), 2 open draft (bob), 3 merged, 4 closed; bravo (NOT granted): secret pull requests; charlie: one open
   await add(A, 1, { title: "Fix login bug", author: { login: "Alice", __typename: "User", databaseId: 11 }, labels: { nodes: [{ name: "Bug", color: "d73a4a" }] }, comments: { totalCount: 5 }, reviews: { totalCount: 1, nodes: [{ databaseId: 1, state: "APPROVED", submittedAt: iso(-1), author: { login: "Eve", __typename: "User", databaseId: 5 } }] } });
   await add(A, 2, { title: "WIP: refactor", isDraft: true, author: { login: "Bob", __typename: "User", databaseId: 22 }, assignees: { nodes: [{ login: "Alice", databaseId: 11 }] }, comments: { totalCount: 1 } });

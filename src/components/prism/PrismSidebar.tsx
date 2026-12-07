@@ -2,8 +2,7 @@
 
 import Link from "next/link";
 import { usePathname, useSearchParams } from "next/navigation";
-import { BookOpen, GitPullRequest, Eye, Plug, User, UserCheck, UserCog } from "lucide-react";
-import { ACCOUNT_HREF } from "@/lib/nav";
+import { BookOpen, GitPullRequest, Eye, Settings, User, UserCheck } from "lucide-react";
 import { VIEW_PATHS, VIEW_TITLES, viewForFrom } from "@/lib/prism/pulls/http";
 import type { ListView } from "@/lib/prism/pulls/list";
 import NotificationBell from "./NotificationBell";
@@ -16,21 +15,15 @@ const ITEMS: { view: ListView; icon: typeof GitPullRequest }[] = [
   { view: "assigned", icon: UserCheck },
   { view: "review-requests", icon: Eye },
 ];
-const SETTINGS: { href: string; label: string; icon: typeof Plug }[] = [
-  { href: "/settings/prism", label: "PRISM Integration", icon: Plug },
-  { href: ACCOUNT_HREF, label: "My GitHub account", icon: UserCog },
-];
-
 const item = (on: boolean) =>
   `flex items-center gap-2 rounded-lg px-3 py-2 text-sm whitespace-nowrap focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 ${on ? "bg-indigo-50 text-indigo-800 font-medium" : "text-slate-700 hover:bg-slate-100"}`;
-const heading = "hidden lg:block px-3 pb-1 pt-4 text-[11px] font-semibold uppercase tracking-wider text-slate-400";
 
 export default function PrismSidebar({ userName }: { userName?: string }) {
   const pathname = usePathname();
   const from = useSearchParams().get("from");
   const onDocs = pathname === "/prism/docs" || pathname.startsWith("/prism/docs/");
-  const onSettings = (href: string) => pathname === href || pathname.startsWith(`${href}/`);
-  const active: ListView | null = onDocs || pathname.startsWith("/settings") ? null : pathname.startsWith("/prism/pull-requests/") ? viewForFrom(from) : (ITEMS.find((i) => VIEW_PATHS[i.view] === pathname)?.view ?? null);
+  const onSettings = pathname === "/settings" || pathname.startsWith("/settings/");
+  const active: ListView | null = onDocs || onSettings ? null : pathname.startsWith("/prism/pull-requests/") ? viewForFrom(from) : (ITEMS.find((i) => VIEW_PATHS[i.view] === pathname)?.view ?? null);
   return (
     <nav aria-label="PRISM" className="min-w-0 lg:sticky lg:top-4 self-start">
       <div className="mb-2 flex items-center justify-between gap-2 px-1">
@@ -52,15 +45,12 @@ export default function PrismSidebar({ userName }: { userName?: string }) {
             GitHub Docs
           </Link>
         </li>
-        <li aria-hidden="true" className={heading}>Settings</li>
-        {SETTINGS.map(({ href, label, icon: Icon }) => (
-          <li key={href} className="shrink-0">
-            <Link href={href} aria-current={onSettings(href) ? "page" : undefined} className={item(onSettings(href))}>
-              <Icon size={16} aria-hidden="true" />
-              {label}
-            </Link>
-          </li>
-        ))}
+        <li className="shrink-0">
+          <Link href="/settings" aria-current={onSettings ? "page" : undefined} className={item(onSettings)}>
+            <Settings size={16} aria-hidden="true" />
+            Settings
+          </Link>
+        </li>
       </ul>
     </nav>
   );

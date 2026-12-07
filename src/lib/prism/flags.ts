@@ -11,7 +11,7 @@ export async function prismEnabled(): Promise<boolean> {
 }
 
 /**
- * Whether people may link their own GitHub account for GitHub Docs (My account > Integrations). Off until an administrator switches it on; an unreadable
+ * Whether people may link their own GitHub account for GitHub Docs (Settings). Off until an administrator switches it on; an unreadable
  * setting means OFF. Off hides the tab and refuses NEW links; people who already linked keep reading, and can still disconnect.
  */
 export async function docsLinkingEnabled(): Promise<boolean> {

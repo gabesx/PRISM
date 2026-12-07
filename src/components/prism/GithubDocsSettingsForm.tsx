@@ -8,7 +8,7 @@ import {
   SettingsField,
   SettingsSaveBar,
   SettingsSectionCard,
-} from "./ui";
+} from "./SettingsUi";
 
 type Props = {
   clientId: string;
@@ -19,7 +19,7 @@ type Props = {
   status?: ReactNode;
 };
 
-/** The one General setting PRISM owns: the GitHub App credentials GitHub Docs uses. Saved through /api/settings/config. */
+/** The one General setting PRISM owns: the GitHub App credentials GitHub Docs uses. Saved through /api/prism/config. */
 export default function GithubDocsSettingsForm({ clientId, userLinkEnabled, clientSecretSaved, readOnly, status }: Props) {
   const router = useRouter();
   const [values, setValues] = useState({ clientId, userLinkEnabled, clientSecret: "" });
@@ -33,19 +33,13 @@ export default function GithubDocsSettingsForm({ clientId, userLinkEnabled, clie
     setSaving(true);
     setResult(null);
     try {
-      const res = await fetch("/api/settings/config", {
-        method: "POST",
+      const res = await fetch("/api/prism/config", {
+        method: "PUT",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          settings: {
-            "prism.docs.client_id": values.clientId,
-            "prism.docs.user_link_enabled": values.userLinkEnabled,
-            "prism.docs.client_secret": values.clientSecret,
-          },
-        }),
+        body: JSON.stringify({ docsClientId: values.clientId, docsUserLinkEnabled: values.userLinkEnabled, docsClientSecret: values.clientSecret }),
       });
       const data = await res.json().catch(() => ({}));
-      if (res.ok && data.success) {
+      if (res.ok) {
         const confirmed = { ...values, clientSecret: "" };
         setValues(confirmed);
         setBaseline(confirmed);
@@ -75,7 +69,7 @@ export default function GithubDocsSettingsForm({ clientId, userLinkEnabled, clie
           <div className="sm:col-span-2">
             <SettingsCheckboxCard
               id="prism.docs.user_link_enabled"
-              label="Let people link their own GitHub account (My account > Integrations)"
+              label="Let people link their own GitHub account (Settings)"
               hint="Off hides the Integrations tab and refuses new links. People who already linked keep reading and can still disconnect."
               checked={values.userLinkEnabled}
               disabled={readOnly}

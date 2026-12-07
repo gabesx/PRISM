@@ -25,8 +25,8 @@ export const SETUP_ISSUE_TEXT: Record<SetupIssueCode, string> = {
   client_secret_unreadable: "A client secret is saved but cannot be read (the encryption key changed or the value is damaged). Enter the secret again and save.",
   public_url_invalid: "The published address of this site (the APP_PUBLIC_URL deployment value) is set but invalid: it must be an https origin with no path. Fix it so the callback URL can be built.",
   origin_unavailable: "The callback URL cannot be built: no published address is configured and this request does not reveal one.",
-  account_not_chosen: "No trusted GitHub organisation is chosen yet (Settings > PRISM Integration).",
-  installation_missing: "The trusted organisation has no active PRISM GitHub App installation (Settings > PRISM Integration, Check now).",
+  account_not_chosen: "No trusted GitHub organisation is chosen yet (Settings).",
+  installation_missing: "The trusted organisation has no active PRISM GitHub App installation (Settings, Check now).",
   contents_not_approved: "The App does not hold Contents: Read-only on this installation yet. An organisation owner must approve it in GitHub; then press Check now in PRISM Integration.",
 };
 

@@ -21,9 +21,9 @@ if (existing > 0) throw new Error("Refusing to run: this database already holds 
 
 const tag = randomBytes(3).toString("hex");
 type U = Awaited<ReturnType<typeof mkUser>>;
-let A: number, B: number;
-let writer: U, writer2: U, viewer: U, noCap: U, outsider: U;
-let pr1: number, pr2: number, prB: number;
+let A: number;
+let writer: U, writer2: U, viewer: U;
+let pr1: number, pr2: number;
 
 async function clean() {
   for (const t of ["prismNotification", "prismPrNoteMention", "prismPrNote", "prismPrExecutor", "prismPrComment", "prismPrReview", "prismPrPerson", "prismPrLabel", "prismCheck", "prismPullRequest", "prismSyncQueueItem", "prismSyncRun", "prismSyncState", "prismRepository", "prismInstallation"] as const) {
@@ -33,9 +33,7 @@ async function clean() {
   await prisma.$executeRawUnsafe(`delete from users where email like 'prism-note-${tag}%'`);
   invalidateSettingsSnapshot();
 }
-// extraPermissions is how a person is given prism_access / prism_comment (see lib/permissions.ts).
-const mkUser = (n: string, perms: string[]) => prisma.user.create({ data: { name: n, email: `prism-note-${tag}-${n.toLowerCase()}@test.local`, role: "user" } });
-const grant = (userId: number, repositoryId: number, level: "viewer" | "commenter") => Promise.resolve();
+const mkUser = (n: string, _perms: string[]) => prisma.user.create({ data: { name: n, email: `prism-note-${tag}-${n.toLowerCase()}@test.local`, role: "user" } });
 async function add(repo: number, n: number) {
   await upsertPullRequest(repo, mapPullRequest(pr(n, { updatedAt: iso(-n), createdAt: iso(-n - 10), title: `PR ${n} SECRET-TITLE` }))!);
   return (await prisma.prismPullRequest.findFirstOrThrow({ where: { repositoryId: repo, number: n } })).id;
@@ -46,20 +44,11 @@ beforeEach(async () => {
   const inst = await prisma.prismInstallation.create({ data: { githubId: BigInt(9101), accountLogin: "allofresh", accountType: "Organization" } });
   const repo = async (id: number, name: string, status = "onboarded") => (await prisma.prismRepository.create({ data: { githubId: BigInt(id), installationId: inst.id, fullName: `allofresh/${name}`, status } })).id;
   A = await repo(6001, "alpha");
-  B = await repo(6002, "bravo", "disabled"); // not readable: access is flat, so only an onboarded repository is visible
   writer = await mkUser("Writer", ["prism_access", "prism_comment"]);
   writer2 = await mkUser("Writertwo", ["prism_access", "prism_comment"]);
   viewer = await mkUser("Viewer", ["prism_access", "prism_comment"]); // has the capability but only a viewer grant
-  noCap = await mkUser("Nocap", ["prism_access"]); // commenter grant but no prism_comment capability
-  outsider = await mkUser("Outsider", ["prism_access", "prism_comment"]);
-  await grant(writer.id, A, "commenter");
-  await grant(writer2.id, A, "commenter");
-  await grant(viewer.id, A, "viewer");
-  await grant(noCap.id, A, "commenter");
-  await grant(outsider.id, B, "commenter");
   pr1 = await add(A, 1);
   pr2 = await add(A, 2);
-  prB = await add(B, 1);
 });
 afterAll(async () => {
   await clean();
@@ -211,8 +200,7 @@ describe("@mentions and the bell", () => {
     expect(await notif(writer.id)).toEqual([]);
   });
   it("a name two accounts share is not mentionable (nobody is guessed)", async () => {
-    const twin = await prisma.user.create({ data: { name: "Viewer", email: `prism-note-${tag}-viewer-twin@test.local`, role: "user" } });
-    await grant(twin.id, A, "viewer");
+    await prisma.user.create({ data: { name: "Viewer", email: `prism-note-${tag}-viewer-twin@test.local`, role: "user" } });
     await createNote(writer, pr1, "@Viewer", null);
     expect(await prisma.prismNotification.count()).toBe(0);
   });

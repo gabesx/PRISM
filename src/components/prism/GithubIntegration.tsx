@@ -15,7 +15,7 @@ const ERRORS: Record<string, string> = {
 const btn = "inline-block rounded-lg bg-slate-900 px-3 py-2 text-sm font-medium text-white hover:bg-slate-700 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500";
 
 /**
- * My account > Integrations > GitHub. The one place a person links their own GitHub account; GitHub Docs then lists what that account can read.
+ * Settings > GitHub. The one place a person links their own GitHub account; GitHub Docs then lists what that account can read.
  * Server component: the only client piece is the disconnect button. Nothing secret is passed in; `connection` carries a login and an id, never a token.
  */
 export default function GithubIntegration({ configured, connection, connected, error }: { configured: boolean; connection: ConnectionState; connected: boolean; error: string | null }) {

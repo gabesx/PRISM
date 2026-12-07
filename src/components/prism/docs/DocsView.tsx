@@ -34,9 +34,9 @@ function Panel({ title, children }: { title: string; children?: React.ReactNode 
     </div>
   );
 }
-// Linking happens in one place: My account > Integrations. A plain link on purpose; the connect route itself is started from there.
+// Linking happens in one place: Settings. A plain link on purpose; the connect route itself is started from there.
 const ConnectLink = ({ label }: { label: string }) => (
-  <Link href="/settings/account?tab=integrations" className="inline-block rounded-lg bg-slate-900 px-3 py-2 text-sm font-medium text-white hover:bg-slate-700 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500">
+  <Link href="/settings?tab=integrations" className="inline-block rounded-lg bg-slate-900 px-3 py-2 text-sm font-medium text-white hover:bg-slate-700 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500">
     {label}
   </Link>
 );
@@ -46,7 +46,7 @@ function FailurePanel({ f, contentsHint }: { f: DocsFailure; contentsHint?: bool
     return (
       <Panel title={f.code === "reconnect" ? "Reconnect GitHub" : "Connect GitHub"}>
         <p>{f.message}</p>
-        <ConnectLink label={f.code === "reconnect" ? "Open My account to reconnect" : "Link GitHub in My account"} />
+        <ConnectLink label={f.code === "reconnect" ? "Open Settings to reconnect" : "Link GitHub in Settings"} />
       </Panel>
     );
   }
@@ -80,7 +80,7 @@ export default async function DocsView({ repoId, docSegments, searchParams }: Do
   }
   const linking = await docsLinkingEnabled();
   const conn = await connectionState(user.id);
-  if (conn.status === "none") return <Pad>{notice}<Panel title="Connect GitHub">{linking ? <><p>Link your GitHub account in My account &gt; Integrations to read the Markdown documents of the repositories you can access. PRISM only reads: it never changes anything on GitHub.</p><ConnectLink label="Link GitHub in My account" /></> : <p>GitHub Docs needs each person to link their own GitHub account, and linking is switched off right now. An administrator can switch it on in Settings &gt; GitHub.</p>}</Panel></Pad>;
+  if (conn.status === "none") return <Pad>{notice}<Panel title="Connect GitHub">{linking ? <><p>Link your GitHub account in Settings &gt; Integrations to read the Markdown documents of the repositories you can access. PRISM only reads: it never changes anything on GitHub.</p><ConnectLink label="Link GitHub in Settings" /></> : <p>GitHub Docs needs each person to link their own GitHub account, and linking is switched off right now. An administrator can switch it on in Settings &gt; GitHub.</p>}</Panel></Pad>;
   if (conn.status === "needs_reconnect") return <Pad>{notice}{linking ? <FailurePanel f={{ status: 401, code: "reconnect", message: "Your GitHub connection has expired or was revoked." }} /> : <Panel title="GitHub link expired"><p>Your GitHub link has expired or was revoked, and linking is switched off right now. An administrator can switch it on in Settings &gt; GitHub.</p></Panel>}</Pad>;
 
   const repos = await withDocs(user.id, "list", (c) => listUserRepositories(c.token, c.scope.installationId, c.scope.org));
@@ -88,7 +88,7 @@ export default async function DocsView({ repoId, docSegments, searchParams }: Do
   const list = repos.value.repositories;
 
   const accountPill = (
-    <Link href="/settings/account?tab=integrations" title="Manage your GitHub link in My account" className="inline-flex items-center gap-1.5 rounded-full border border-slate-200 bg-white px-2.5 py-1 text-xs font-medium text-slate-700 shadow-sm hover:bg-slate-50 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500">
+    <Link href="/settings?tab=integrations" title="Manage your GitHub link in Settings" className="inline-flex items-center gap-1.5 rounded-full border border-slate-200 bg-white px-2.5 py-1 text-xs font-medium text-slate-700 shadow-sm hover:bg-slate-50 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500">
       <span aria-hidden="true" className="h-2 w-2 rounded-full bg-emerald-500" />
       <span className="hidden sm:inline">Connected as</span> <strong className="font-semibold text-slate-900">@{conn.githubLogin}</strong>
       <span className="hidden text-emerald-700 md:inline">· Read-only</span>

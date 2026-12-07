@@ -81,7 +81,7 @@ export default function PrList({ result, facets, now }: { result: ListResult; fa
       </div>
 
       {!result.hasAccess ? (
-        <Notice tone="info" title="You have not been granted any repositories yet.">Ask an administrator to give you access (Settings, PRISM Integration).</Notice>
+        <Notice tone="info" title="No repositories are onboarded yet.">Onboard repositories in Settings.</Notice>
       ) : (
         <>
           <FreshnessNotice freshness={result.freshness} now={now} />

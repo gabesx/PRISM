@@ -3,7 +3,7 @@
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 
-export default function DisconnectButton({ redirectTo = "/settings/account?tab=integrations" }: { redirectTo?: string }) {
+export default function DisconnectButton({ redirectTo = "/settings?tab=integrations" }: { redirectTo?: string }) {
   const router = useRouter();
   const [busy, setBusy] = useState(false);
   return (

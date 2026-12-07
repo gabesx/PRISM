@@ -8,10 +8,10 @@ const { default: PrismSidebar } = await import("./PrismSidebar");
 const links = (html: string) => [...html.matchAll(/<a [^>]*href="([^"]+)"[^>]*>(?:<svg[\s\S]*?<\/svg>)?([^<]+)<\/a>/g)].map((m) => [m[1], m[2]]);
 
 describe("PrismSidebar", () => {
-  it("has the four pull request views and GitHub Docs, then the two settings pages", () => {
+  it("has the four pull request views and GitHub Docs, then Settings", () => {
     nav.path = "/prism";
     nav.from = null;
-    expect(links(renderToStaticMarkup(<PrismSidebar />))).toEqual([["/prism", "Pull Request List"], ["/prism/authored", "Authored by me"], ["/prism/assigned", "Assigned to me"], ["/prism/review-requests", "Review Request"], ["/prism/docs", "GitHub Docs"], ["/settings/prism", "PRISM Integration"], ["/settings/account", "My GitHub account"]]);
+    expect(links(renderToStaticMarkup(<PrismSidebar />))).toEqual([["/prism", "Pull Request List"], ["/prism/authored", "Authored by me"], ["/prism/assigned", "Assigned to me"], ["/prism/review-requests", "Review Request"], ["/prism/docs", "GitHub Docs"], ["/settings", "Settings"]]);
   });
   it("marks the current view, and on a pull request page the view it was opened from", () => {
     nav.path = "/prism/assigned";
@@ -29,8 +29,8 @@ describe("PrismSidebar", () => {
     }
   });
   it("marks the settings page that is open, and no pull request view", () => {
-    nav.path = "/settings/prism";
-    expect(renderToStaticMarkup(<PrismSidebar />).match(/aria-current="page"[^>]*>(?:<svg[\s\S]*?<\/svg>)?([^<]+)/)?.[1]).toBe("PRISM Integration");
+    nav.path = "/settings";
+    expect(renderToStaticMarkup(<PrismSidebar />).match(/aria-current="page"[^>]*>(?:<svg[\s\S]*?<\/svg>)?([^<]+)/)?.[1]).toBe("Settings");
   });
   it("is a labelled navigation landmark", () => {
     expect(renderToStaticMarkup(<PrismSidebar />)).toContain('<nav aria-label="PRISM"');
