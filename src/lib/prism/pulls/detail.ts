@@ -50,7 +50,7 @@ export type PrDetail = {
   conversationSyncedAt: string | null;
   labels: { name: string; color: string | null }[];
   assignees: string[];
-  /** the Performance user who actually did the work (dashboard-only mapping), or null: the author then counts as the executor */
+  /** the executor person (an account or a free-text name) who actually did the work (dashboard-only mapping), or null: the author then counts as the executor */
   executor: { id: number; name: string } | null;
   requestedReviewers: string[];
   requestedTeams: string[];
@@ -75,7 +75,7 @@ export const loadPullRequest = cache(async (userId: number, id: number): Promise
   if (!where || !Number.isSafeInteger(id) || id <= 0) return null;
   const r = await prisma.prismPullRequest.findFirst({
     where,
-    include: { repository: { select: { fullName: true } }, labels: { orderBy: { name: "asc" } }, people: { orderBy: { login: "asc" } }, executor: { select: { user: { select: { id: true, name: true } } } }, reviews: { select: { authorLogin: true, state: true, submittedAt: true } } },
+    include: { repository: { select: { fullName: true } }, labels: { orderBy: { name: "asc" } }, people: { orderBy: { login: "asc" } }, executor: { select: { person: { select: { id: true, name: true, user: { select: { name: true } } } } } }, reviews: { select: { authorLogin: true, state: true, submittedAt: true } } },
   });
   if (!r) return null;
   const who = (role: string) => r.people.filter((p) => p.role === role).map((p) => p.login);
@@ -94,7 +94,7 @@ export const loadPullRequest = cache(async (userId: number, id: number): Promise
     isFork: !!r.headRepoFullName && r.headRepoFullName.toLowerCase() !== r.repository.fullName.toLowerCase(), additions: r.additions, deletions: r.deletions, changedFiles: r.changedFiles, commitCount: r.commitCount, commentCount: r.commentCount,
     reviewState: r.reviewState, reviewDecision: r.reviewDecision, milestone: r.milestoneTitle ? { title: r.milestoneTitle, number: r.milestoneNumber } : null, mergedBy: r.mergedByLogin,
     createdAt: r.createdAtSrc.toISOString(), updatedAt: r.updatedAtSrc.toISOString(), closedAt: r.closedAt?.toISOString() ?? null, mergedAt: r.mergedAt?.toISOString() ?? null, syncedAt: r.syncedAt.toISOString(), conversationSyncedAt: r.conversationSyncedAt?.toISOString() ?? null,
-    labels: r.labels.map((l) => ({ name: l.name, color: l.color })), assignees: who("assignee"), executor: r.executor?.user ?? null, requestedReviewers: who("requested_reviewer"), requestedTeams: who("requested_team"),
+    labels: r.labels.map((l) => ({ name: l.name, color: l.color })), assignees: who("assignee"), executor: r.executor ? { id: r.executor.person.id, name: r.executor.person.user?.name ?? r.executor.person.name } : null, requestedReviewers: who("requested_reviewer"), requestedTeams: who("requested_team"),
     reviewers: [...latest.values()].sort((a, b) => a.login.localeCompare(b.login)).map((v) => ({ login: v.login, state: v.state })),
     checks: summarizeChecks(checkRows, r.checkPartial),
   };

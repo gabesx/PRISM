@@ -87,7 +87,7 @@ const SELECT = {
   repository: { select: { fullName: true } },
   labels: { select: { name: true, color: true }, orderBy: { name: "asc" as const } },
   people: { select: { role: true, login: true }, orderBy: { login: "asc" as const } },
-  executor: { select: { user: { select: { name: true } } } },
+  executor: { select: { person: { select: { name: true, user: { select: { name: true } } } } } },
 } satisfies Prisma.PrismPullRequestSelect;
 
 type Row = Prisma.PrismPullRequestGetPayload<{ select: typeof SELECT }>;
@@ -97,7 +97,7 @@ function toItem(r: Row): PrListItem {
   return {
     id: r.id, repositoryId: r.repositoryId, repository: r.repository.fullName, number: r.number, title: r.title, state: r.state as PrListItem["state"], isDraft: r.isDraft,
     authorLogin: r.authorLogin, authorType: r.authorType, reviewState: r.reviewState, reviewDecision: r.reviewDecision, checkState: r.checkState, checkTotal: r.checkTotal, checkPartial: r.checkPartial,
-    commentCount: r.commentCount, labels: r.labels, assignees: who("assignee"), executorName: r.executor?.user.name ?? null, requestedReviewers: who("requested_reviewer"), requestedTeams: who("requested_team"),
+    commentCount: r.commentCount, labels: r.labels, assignees: who("assignee"), executorName: r.executor ? (r.executor.person.user?.name ?? r.executor.person.name) : null, requestedReviewers: who("requested_reviewer"), requestedTeams: who("requested_team"),
     createdAt: r.createdAtSrc.toISOString(), updatedAt: r.updatedAtSrc.toISOString(), closedAt: r.closedAt?.toISOString() ?? null, mergedAt: r.mergedAt?.toISOString() ?? null, headRef: r.headRef, baseRef: r.baseRef,
   };
 }
@@ -124,7 +124,7 @@ const personOnPeople = (role: "assignee" | "requested_reviewer", p: { keys: stri
 
 /** Pull requests whose executor is this person: set explicitly, or (nobody set) the author when `authorIsMe` says the GitHub author is them. */
 const executedBy = (userId: number, authorIsMe: Prisma.PrismPullRequestWhereInput | null): Prisma.PrismPullRequestWhereInput => ({
-  OR: [{ executor: { is: { userId } } }, ...(authorIsMe ? [{ AND: [{ executor: { is: null } }, authorIsMe] }] : [])],
+  OR: [{ executor: { is: { person: { userId } } } }, ...(authorIsMe ? [{ AND: [{ executor: { is: null } }, authorIsMe] }] : [])],
 });
 
 const stripWildcards = (s: string) => s.replace(/[%_\\]/g, " ").trim();
@@ -166,10 +166,24 @@ export async function listPullRequests(user: { id: number; email: string }, para
     // `assignee:` matches the GitHub assignee and the dashboard executor (by account name; `@me` also by my own account).
     const names = query.assignees.filter((t) => t !== "@me");
     const byExecutor: Prisma.PrismPullRequestWhereInput[] = [
-      ...(query.assignees.includes("@me") ? [{ executor: { is: { userId: user.id } } }] : []),
-      ...names.map((n) => ({ executor: { is: { user: { name: { equals: n, mode: "insensitive" as const } } } } })),
+      ...(query.assignees.includes("@me") ? [{ executor: { is: { person: { userId: user.id } } } }] : []),
+      ...names.flatMap((n) => {
+        const eq = { equals: n, mode: "insensitive" as const };
+        return [{ executor: { is: { person: { OR: [{ name: eq }, { user: { name: eq } }] } } } }];
+      }),
     ];
     and.push({ OR: [...(assignees.keys.length || assignees.ids.length ? [personOnPeople("assignee", assignees)] : []), ...byExecutor] });
+  }
+  if (query.executors.length) {
+    // `done-by:` is the dashboard executor only: an account or free-text name (any case), `@me` (my own account), or `none` (nobody set).
+    and.push({
+      OR: query.executors.map((n): Prisma.PrismPullRequestWhereInput => {
+        if (n === "@me") return { executor: { is: { person: { userId: user.id } } } };
+        if (n === "none") return { executor: { is: null } };
+        const eq = { equals: n, mode: "insensitive" as const };
+        return { executor: { is: { person: { OR: [{ name: eq }, { user: { name: eq } }] } } } };
+      }),
+    });
   }
   if (requested.keys.length || requested.ids.length) and.push(personOnPeople("requested_reviewer", requested));
   if (query.labels.length) and.push({ OR: query.labels.map((name) => ({ labels: { some: { name: { equals: name, mode: "insensitive" as const } } } })) });
@@ -225,22 +239,24 @@ async function freshnessFor(repos: { id: number; fullName: string }[]): Promise<
   return { state, oldestSuccessAt: successes[0] ?? null, repositories: rows };
 }
 
-export type Facets = { repositories: { id: number; fullName: string }[]; authors: { login: string; count: number }[]; labels: { name: string; color: string | null; count: number }[]; assignees: { login: string; count: number }[] };
+export type Facets = { repositories: { id: number; fullName: string }[]; authors: { login: string; count: number }[]; labels: { name: string; color: string | null; count: number }[]; assignees: { login: string; count: number }[]; executors: { name: string; count: number }[] };
 
 /** Filter options, from the repositories the person may open and nowhere else. */
 export async function listFacets(user: { id: number }): Promise<Facets> {
   const grants = await readableRepositories(user.id);
   const ids = grants.map((g) => g.id);
-  if (ids.length === 0) return { repositories: [], authors: [], labels: [], assignees: [] };
-  const [authors, labels, assignees] = await Promise.all([
+  if (ids.length === 0) return { repositories: [], authors: [], labels: [], assignees: [], executors: [] };
+  const [authors, labels, assignees, people] = await Promise.all([
     prisma.prismPullRequest.groupBy({ by: ["authorLogin"], where: { repositoryId: { in: ids }, authorLogin: { not: null } }, _count: { _all: true }, orderBy: { _count: { authorLogin: "desc" } }, take: 100 }),
     prisma.prismPrLabel.groupBy({ by: ["name"], where: { pullRequest: { repositoryId: { in: ids } } }, _count: { _all: true }, _max: { color: true }, orderBy: { _count: { name: "desc" } }, take: 100 }),
     prisma.prismPrPerson.groupBy({ by: ["login"], where: { role: "assignee", pullRequest: { repositoryId: { in: ids } } }, _count: { _all: true }, orderBy: { _count: { login: "desc" } }, take: 100 }),
+    prisma.prismExecutorPerson.findMany({ select: { name: true, user: { select: { name: true } }, _count: { select: { executors: { where: { pullRequest: { repositoryId: { in: ids } } } } } } }, take: 1000 }),
   ]);
   return {
     repositories: grants.map((g) => ({ id: g.id, fullName: g.fullName })),
     authors: authors.map((a) => ({ login: a.authorLogin as string, count: a._count._all })),
     labels: labels.map((l) => ({ name: l.name, color: l._max.color, count: l._count._all })),
     assignees: assignees.map((a) => ({ login: a.login, count: a._count._all })),
+    executors: people.map((x) => ({ name: x.user?.name ?? x.name, count: x._count.executors })).sort((a, b) => a.name.localeCompare(b.name)),
   };
 }

@@ -5,6 +5,7 @@ import { getSetting, setSetting } from "@/lib/settings";
 import { APP_ID_KEY, PRIVATE_KEY_KEY, WEBHOOK_SECRET_KEY } from "@/lib/prism/appConfig";
 import { APP_ID_PATTERN, normalisePrivateKey, WEBHOOK_SECRET_MIN } from "@/lib/prism/config";
 import { PRISM_ACCOUNT_KEY, PRISM_ENABLED_KEY, PRISM_SYNC_ENABLED_KEY } from "@/lib/prism/constants";
+import { cleanHidden, HIDEABLE_SIDEBAR_IDS, SIDEBAR_HIDDEN_KEY } from "@/lib/prism/sidebar";
 import { GITHUB_LOGIN } from "@/lib/prism/flags";
 import { json, prismGate, readJson } from "@/lib/prism/gate";
 
@@ -36,6 +37,11 @@ export async function PUT(req: NextRequest) {
     const v = typeof body.accountLogin === "string" ? body.accountLogin.trim() : null;
     if (v === null || (v !== "" && !GITHUB_LOGIN.test(v))) return json({ message: "accountLogin must be a GitHub organisation or user name." }, 422);
     changes[PRISM_ACCOUNT_KEY] = v;
+  }
+  if ("sidebarHidden" in body) {
+    const v = body.sidebarHidden;
+    if (!Array.isArray(v) || !v.every((x) => typeof x === "string" && HIDEABLE_SIDEBAR_IDS.includes(x))) return json({ message: `sidebarHidden must be a list of: ${HIDEABLE_SIDEBAR_IDS.join(", ")}.` }, 422);
+    changes[SIDEBAR_HIDDEN_KEY] = cleanHidden(v);
   }
   if ("docsClientId" in body) {
     if (typeof body.docsClientId !== "string" || body.docsClientId.length > 200) return json({ message: "docsClientId must be text." }, 422);

@@ -10,6 +10,7 @@ const SETTING_DEFAULTS: Record<string, unknown> = {
   // nothing is fetched. The account is the one GitHub organisation/user whose App installation is trusted.
   "prism.enabled": false,
   "prism.github.account_login": "",
+  "prism.sidebar_hidden": ["assigned", "review-requests"] as string[], // sidebar entries hidden for everyone (never the Pull Request List); default until saved
   "prism.sync_enabled": false, // pull request synchronisation; also needs the read permissions on the installation
   // PRISM GitHub Docs: the GitHub App's OAuth client (per-person "Connect GitHub"). The secret is encrypted at rest.
   "prism.docs.client_id": "",

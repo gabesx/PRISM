@@ -12,7 +12,7 @@ const item = (n: number, over: Partial<PrListItem> = {}): PrListItem => ({
   checkState: "success", checkTotal: 2, checkPartial: false, commentCount: 3, labels: [], assignees: [], executorName: null, requestedReviewers: [], requestedTeams: [], createdAt: "2026-11-07T12:00:00Z", updatedAt: "2026-11-08T11:00:00Z",
   closedAt: null, mergedAt: null, headRef: "f", baseRef: "main", ...over,
 });
-const FACETS: Facets = { repositories: [{ id: 1, fullName: "allofresh/alpha" }, { id: 2, fullName: "allofresh/charlie" }], authors: [{ login: "alice", count: 2 }], labels: [{ name: "bug", color: null, count: 1 }], assignees: [] };
+const FACETS: Facets = { repositories: [{ id: 1, fullName: "allofresh/alpha" }, { id: 2, fullName: "allofresh/charlie" }], authors: [{ login: "alice", count: 2 }], labels: [{ name: "bug", color: null, count: 1 }], assignees: [], executors: [{ name: "Qyaqya", count: 1 }] };
 const result = (over: Partial<ListResult> = {}): ListResult => ({
   view: "all", hasAccess: true, tab: "open", counts: { open: 2, closed: 5 }, total: 2, page: 1, perPage: 25, items: [item(1), item(2)], teamRequested: [], identity: null, query: parseQuery(""), queryText: "",
   freshness: { state: "fresh", oldestSuccessAt: "2026-11-08T11:50:00Z", repositories: [] }, ...over,
@@ -113,7 +113,7 @@ describe("PrList", () => {
   });
   it("offers the filters with text labels: repository (only when more than one), author, labels, reviews, assignee, sort", () => {
     const html = render(result());
-    for (const label of ["Repository", "Author", "Labels", "Reviews", "Assignee", "Sort"]) expect(html).toContain(`<span>${label}</span>`);
+    for (const label of ["Repository", "Author", "Labels", "Reviews", "Assignee", "Done by", "Sort"]) expect(html).toContain(`<span>${label}</span>`);
     const single = renderToStaticMarkup(<PrList result={result()} facets={{ ...FACETS, repositories: [FACETS.repositories[0]] }} now={NOW} />);
     expect(single).not.toContain("<span>Repository</span>");
   });

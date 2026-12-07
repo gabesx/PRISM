@@ -71,4 +71,9 @@ describe("withOperator / operatorValue", () => {
     expect(operatorValue('label:"a b" author:x', "label")).toBe("a b");
     expect(operatorValue("fix", "author")).toBe("");
   });
+  it("done-by: takes names with spaces, @me and none, lowercased, and needs a value", () => {
+    const q = parseQuery('done-by:"Contractor Kim" done-by:@me done-by:none done-by:');
+    expect(q.executors).toEqual(["contractor kim", "@me", "none"]);
+    expect(q.errors).toHaveLength(1);
+  });
 });
