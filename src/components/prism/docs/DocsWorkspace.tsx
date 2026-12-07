@@ -66,7 +66,7 @@ export default function DocsWorkspace({ files, account, crumbs, hasDoc, children
 
   const min = Math.min(...outline.map((h) => h.level), 3);
   return (
-    <div className="flex min-h-[28rem] flex-col overflow-hidden border-t border-slate-200 bg-white lg:h-[calc(100vh-3.5rem)]">
+    <div className="flex min-h-[28rem] flex-col overflow-hidden border-t border-slate-200 bg-white lg:h-screen">
       <style>{`@keyframes doc-flash{0%{background:rgba(99,102,241,.22)}100%{background:transparent}}.doc-flash{animation:doc-flash 1.6s ease-out;border-radius:6px}@media (prefers-reduced-motion:reduce){.doc-flash{animation:none}}`}</style>
       <header className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-slate-200 bg-white px-4 py-2.5">
         <div className="flex min-w-0 items-center gap-2">

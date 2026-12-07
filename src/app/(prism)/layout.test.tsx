@@ -50,15 +50,14 @@ describe("PrismLayout", () => {
   it("shows a notice, not the shell, when the catalogue sent no identity", async () => {
     const tree = await render();
     expect(find(tree, "PrismNotice")[0].props.title).toContain("catalogue");
-    expect(find(tree, "AppHeader")).toHaveLength(0);
+    expect(find(tree, "AppShell")).toHaveLength(0);
   });
   it("opens for every person the catalogue identifies, with the shell and no notice", async () => {
     for (const role of ["user", "manager", "admin"]) {
       as(role);
       const tree = await render();
       expect(find(tree, "PrismNotice"), role).toHaveLength(0);
-      const header = find(tree, "AppHeader")[0];
-      expect(header.props.homeHref).toBe("/prism");
+      const header = find(tree, "AppShell")[0];
       expect(header.props.userName).toBe("Sam");
     }
   });

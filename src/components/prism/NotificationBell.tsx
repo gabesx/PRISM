@@ -15,10 +15,10 @@ export function notificationHref(n: Pick<NotificationItem, "pullRequest" | "onFi
 const WHAT: Record<NotificationItem["kind"], string> = { mention: "mentioned you in", reply: "replied to your comment in" };
 
 /**
- * The bell in the header: how many things are waiting for me (someone @mentioned me in a dashboard comment, or replied to mine), and a list to open them.
+ * The bell in the sidebar: how many things are waiting for me (someone @mentioned me in a dashboard comment, or replied to mine), and a list to open them.
  * It asks the server every minute and when the tab comes back; it hides itself if PRISM is off or I may not use it. Opening an item marks it read.
  */
-export default function NotificationBell() {
+export default function NotificationBell({ align = "right" }: { align?: "left" | "right" } = {}) {
   const [data, setData] = useState<NotificationList | null>(null);
   const [open, setOpen] = useState(false);
   const [gone, setGone] = useState(false);
@@ -86,7 +86,7 @@ export default function NotificationBell() {
         )}
       </button>
       {open && (
-        <div role="region" aria-label="Notifications" className="absolute right-0 z-40 mt-2 w-[22rem] max-w-[calc(100vw-2rem)] overflow-hidden rounded-xl border border-slate-200 bg-white shadow-xl">
+        <div role="region" aria-label="Notifications" className={`absolute ${align === "left" ? "left-0" : "right-0"} z-40 mt-2 w-[22rem] max-w-[calc(100vw-2rem)] overflow-hidden rounded-xl border border-slate-200 bg-white shadow-xl`}>
           <div className="flex items-center justify-between border-b border-slate-200 px-4 py-2">
             <h2 className="text-sm font-semibold text-slate-900">Notifications</h2>
             <button type="button" onClick={() => void markRead({ all: true })} disabled={unread === 0} className="text-xs font-medium text-indigo-700 hover:underline disabled:text-slate-400 disabled:no-underline">

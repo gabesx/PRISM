@@ -1,4 +1,4 @@
-import AppHeader from "@/components/AppHeader";
+import AppShell from "@/components/AppShell";
 import { PrismNotice } from "@/components/prism/PrismNotice";
 import { getCurrentUser } from "@/lib/auth";
 import { prismEnabled } from "@/lib/prism/flags";
@@ -14,9 +14,6 @@ export default async function PrismLayout({ children }: { children: React.ReactN
     return <PrismNotice title="PRISM is switched off" body="The GitHub integration has not been turned on yet. Switch it on in Settings > PRISM Integration (/settings/prism)." />;
   }
   return (
-    <div className="min-h-screen bg-slate-100 flex flex-col">
-      <AppHeader userName={user.name} showNotifications homeHref="/prism" />
-      <div className="flex-1">{children}</div>
-    </div>
+    <AppShell userName={user.name}>{children}</AppShell>
   );
 }

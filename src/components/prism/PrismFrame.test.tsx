@@ -8,13 +8,13 @@ import PrismFrame from "./PrismFrame";
 const html = (p: string) => { path = p; return renderToStaticMarkup(<PrismFrame sidebar={<nav>SIDEBAR</nav>}><p>CONTENT</p></PrismFrame>); };
 
 describe("PrismFrame", () => {
-  it("keeps the sidebar on the pull request pages", () => {
+  it("keeps the sidebar and the centred column on the pull request pages", () => {
     for (const p of ["/prism", "/prism/authored", "/prism/pull-requests/12"]) expect(html(p), p).toContain("SIDEBAR");
   });
-  it("drops the sidebar and the gutter for GitHub Docs, at any depth", () => {
+  it("keeps the sidebar on GitHub Docs too, at any depth, with the content taking the full width (no centred column)", () => {
     for (const p of ["/prism/docs", "/prism/docs/42", "/prism/docs/42/docs/guide.md"]) {
       const out = html(p);
-      expect(out, p).not.toContain("SIDEBAR");
+      expect(out, p).toContain("SIDEBAR");
       expect(out, p).toContain("CONTENT");
       expect(out, p).not.toContain("max-w-[1280px]");
     }
