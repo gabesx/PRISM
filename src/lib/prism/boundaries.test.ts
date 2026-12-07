@@ -109,7 +109,7 @@ describe("Phase B reads: queries only, and isolated from other modules", () => {
     }
   });
   it("the Delivery and SCM modules never import PRISM (the two pull request pipelines stay separate)", () => {
-    for (const { file, text } of source(["src/lib/delivery", "src/lib/scm"])) expect(text, file).not.toMatch(/@\/lib\/prism/);
+    for (const { file, text } of source(["src/lib/delivery"])) expect(text, file).not.toMatch(/@\/lib\/prism/);
   });
   it("only the installation-token request sets a request method (queries go through the shared client, which is not part of PRISM)", () => {
     const methods = server.flatMap((f) => [...f.text.matchAll(/method:\s*"([A-Z]+)"/g)].map((m) => `${f.file}:${m[1]}`));

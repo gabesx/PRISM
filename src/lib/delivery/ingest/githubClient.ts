@@ -1,4 +1,4 @@
-import type { GithubCreds } from "@/lib/scm/github";
+export type GithubCreds = { apiUrl: string; org: string; token: string };
 
 // A GitHub request client for ingestion, composed next to src/lib/scm/github.ts (which stays untouched).
 //
@@ -7,7 +7,7 @@ import type { GithubCreds } from "@/lib/scm/github";
 // injectable fetch/sleep/clock, (b) a request budget it can count against, and (c) the choice to PAUSE instead of sleeping when GitHub says
 // to wait longer than a bound. The retry POLICY is deliberately the same as github.ts: same constants, retry on 429, 5xx, and a 403 that carries
 // Retry-After or x-ratelimit-remaining: 0; a plain permission 403 is not retried; Retry-After beats x-ratelimit-reset beats jittered backoff.
-// Credentials come from getGithubCreds() (the caller passes them in). The token is only ever placed in the Authorization header; it is never
+// Credentials come from the caller (passed in). The token is only ever placed in the Authorization header; it is never
 // logged, never put in an error message and never stored.
 
 export type FetchLike = (url: string, init?: RequestInit) => Promise<Response>;

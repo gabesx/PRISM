@@ -4,7 +4,7 @@ import { cpus } from "node:os";
  * How wide a bulk job may fan out over the database.
  *
  * Prisma serves every query from a fixed pool (`connection_limit` on
- * DATABASE_URL — 10 on the Supabase transaction pooler, see .env.example) and
+ * DATABASE_URL — 10 see .env.example) and
  * parks anything beyond it in a queue with a `pool_timeout` deadline (20s).
  *
  * Fanning a sync out wider than the pool therefore buys nothing: the surplus
@@ -15,7 +15,7 @@ import { cpus } from "node:os";
  * connection pool" on a page that itself does almost no database work.
  *
  * Per-call-site caps alone do not compose: two bulk jobs running at once (a
- * cron Jira sync and a hand-triggered SCM sync, say) each take their share and
+ * background sync and a hand-triggered one, say) each take their share and
  * together saturate the pool again. So the budget the operator set on
  * DATABASE_URL is instead *partitioned* into two pools — one for request
  * traffic, a smaller one for background jobs (see db.ts). Total connections to

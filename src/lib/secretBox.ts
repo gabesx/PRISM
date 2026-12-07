@@ -13,7 +13,7 @@ import { createCipheriv, createDecipheriv, createHash, randomBytes } from "node:
  * time they are written, and the backfill script can be run whenever.
  *
  * GCM rather than CBC so a tampered value fails loudly on decrypt instead of
- * yielding garbage that gets sent to Jira as a bearer token.
+ * yielding garbage that gets sent to GitHub as a credential.
  *
  * The key comes from SETTINGS_ENCRYPTION_KEY. Losing it does not corrupt
  * anything structural — the tokens simply have to be re-entered in Settings.
@@ -54,7 +54,7 @@ export function encryptSecret(plain: string): string {
  * Decrypt a stored secret. Values without the marker are returned unchanged —
  * they predate encryption. A value that IS marked but fails to decrypt throws,
  * because silently returning a broken token would surface as a confusing 401
- * from Jira rather than as the key/rotation problem it actually is.
+ * from GitHub rather than as the key/rotation problem it actually is.
  */
 export function decryptSecret(stored: string): string {
   if (!isEncrypted(stored)) return stored;

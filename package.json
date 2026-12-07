@@ -14,9 +14,7 @@
     "test": "vitest run",
     "test:watch": "vitest",
     "test:db": "vitest run --config vitest.db.config.ts",
-    "db:migrate": "prisma migrate deploy",
-    "perf:encrypt-secrets": "tsx scripts/performance/encrypt-secrets.ts",
-    "perf:flag-seeded-passwords": "tsx scripts/performance/flag-seeded-passwords.ts"
+    "db:migrate": "prisma migrate deploy"
   },
   "dependencies": {
     "@prisma/client": "^6.19.3",

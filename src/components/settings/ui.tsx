@@ -14,7 +14,7 @@ export const SETTINGS_CHECKBOX_CLASS =
   "h-4 w-4 shrink-0 rounded border-slate-300 text-indigo-600 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indigo-600";
 export const SETTINGS_HINT_CLASS = "text-xs leading-relaxed text-slate-500";
 
-/** A small badge (e.g. "PRD 511", "Jira Integration"). `tone` marks status; the text always says what it is. */
+/** A small badge (e.g. "Beta", "Connected"). `tone` marks status; the text always says what it is. */
 export function SettingsStatusBadge({ children, tone = "neutral" }: { children: ReactNode; tone?: "neutral" | "success" | "warning" | "danger" }) {
   const tones = {
     neutral: "border-slate-200 bg-slate-50 text-slate-600",

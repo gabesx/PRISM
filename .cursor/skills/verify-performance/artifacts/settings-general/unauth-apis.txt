@@ -1,0 +1,11 @@
+GET /api/settings/config -> 401 {"success":false,"message":"Unauthenticated."}
+POST /api/settings/config -> 401 {"success":false,"message":"Unauthenticated."}
+POST /api/settings/jira/test -> 401 {"success":false,"message":"Unauthenticated."}
+POST /api/settings/confluence/test -> 401 {"success":false,"message":"Unauthenticated."}
+POST /api/settings/github/test -> 401 {"success":false,"message":"Unauthenticated."}
+POST /api/settings/digest/test -> 401 {"success":false,"message":"Unauthenticated."}
+POST /api/settings/digest/project-status/test -> 401 {"success":false,"message":"Unauthenticated."}
+POST /api/settings/github/oauth/disconnect -> 401 {"success":false,"message":"Unauthenticated."}
+POST /api/scm/sync -> 401 {"success":false,"message":"Unauthenticated."}
+GET /api/settings/github/oauth/start -> 401 {"success":false,"message":"Unauthenticated."}
+GET /api/performance/audit -> 401 {"success":false,"message":"Unauthenticated."}

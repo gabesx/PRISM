@@ -1,0 +1,7 @@
+HTTP/1.1 307 Temporary Redirect
+location: /login?next=%2Fperformance
+Date: Tue, 01 Sep 2026 02:04:13 GMT
+Connection: keep-alive
+Keep-Alive: timeout=5
+Transfer-Encoding: chunked
+

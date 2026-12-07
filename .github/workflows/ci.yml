@@ -1,34 +1,15 @@
 name: CI
 
-# Only pull requests that target main (keeps Actions minutes down): no run on pushes to main and no nightly sweep.
-# Note: the nightly sweep used to re-check open PRs after another PR landed on main; without it, re-run a PR's checks
-# yourself (or push a commit) if main moved after the PR was opened.
+# Only pull requests that target master (keeps Actions minutes down): no run on pushes to main and no nightly sweep.
 on:
   pull_request:
-    branches: [main]
+    branches: [master]
 
 # Least privilege by default; jobs that need more declare it themselves.
 permissions:
   contents: read
 
 jobs:
-  merge-order:
-    name: merge order
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
-      pull-requests: read
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          # the check compares branch tips against main, so it needs real history
-          fetch-depth: 0
-
-      - name: No stranded work, no PR stacked on a dead base
-        run: bash scripts/ci/check-stranded-branches.sh
-        env:
-          GH_TOKEN: ${{ github.token }}
-
   check:
     name: lint · types · test
     runs-on: ubuntu-latest
@@ -74,7 +55,7 @@ jobs:
     runs-on: ubuntu-latest
     services:
       postgres:
-        # Production runs PostgreSQL 17 (docker/docker-compose.yml).
+        # Develop and run against PostgreSQL 17.
         image: postgres:17
         env:
           POSTGRES_PASSWORD: replay

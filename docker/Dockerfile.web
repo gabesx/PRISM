@@ -6,7 +6,6 @@ WORKDIR /app
 FROM base AS deps
 COPY package.json package-lock.json ./
 COPY prisma ./prisma
-# Heap capped: the build shares a VM with other live stacks.
 ENV NODE_OPTIONS=--max-old-space-size=1024 NEXT_TELEMETRY_DISABLED=1
 RUN npm ci --ignore-scripts --no-audit --no-fund && npx prisma generate
 
@@ -16,8 +15,7 @@ CMD ["npx", "prisma", "migrate", "deploy"]
 
 FROM deps AS builder
 COPY . .
-# The cold type-check peaks near 2 GB resident and the Node heap hit 1536 MB on main 287a068 (+3% over 47fbc40, which fitted), so deploy.sh's
-# build died with "JavaScript heap out of memory". 2048 keeps headroom; deploy.sh caps the whole build container at 3328m (PERFORMANCE_BUILD_MEMORY).
+# The cold type-check peaks near 2 GB resident; 2048 MB of heap keeps headroom.
 ENV NODE_OPTIONS=--max-old-space-size=2048
 RUN npx next build
 
