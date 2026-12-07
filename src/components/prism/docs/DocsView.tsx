@@ -76,7 +76,7 @@ export default async function DocsView({ repoId, docSegments, searchParams }: Do
 
   const scope = await docsScope();
   if (!scope) {
-    return <Pad>{notice}<Panel title="GitHub Docs is not set up"><p>An administrator can finish the setup in Settings &gt; GitHub (&quot;GitHub Docs (PRISM GitHub App)&quot;), where the remaining steps are listed.</p></Panel></Pad>;
+    return <Pad>{notice}<Panel title="GitHub Docs isn&apos;t available yet"><p>Ask your administrator to finish setting up this integration.</p></Panel></Pad>;
   }
   const linking = await docsLinkingEnabled();
   const conn = await connectionState(user.id);

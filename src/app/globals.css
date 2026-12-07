@@ -1,5 +1,8 @@
 @import "tailwindcss";
 
+/* Dark mode is the `dark` class on <html> (set before paint by the script in app/layout.tsx, toggled by ThemeToggle). */
+@custom-variant dark (&:where(.dark, .dark *));
+
 :root {
   --background: #f8fafc;
   --foreground: #0f172a;
@@ -21,7 +24,6 @@
   --ease-spring: var(--ease-spring);
 }
 
-/* The dashboard is light-themed; no dark-mode color flip. */
 body {
   background: var(--background);
   color: var(--foreground);
@@ -134,3 +136,87 @@ dialog::backdrop {
   overflow: hidden;
   overscroll-behavior: contain;
 }
+
+
+/* ---- Theme: dark palette ------------------------------------------------ */
+/* Components are written with Tailwind's slate/indigo/amber/red/emerald utilities. Dark mode re-points those colour variables at a dark scale (slate is
+   inverted: 50 is the deepest surface, 900 the brightest text), so every page follows without per-component dark: classes. */
+.dark {
+  color-scheme: dark;
+  --background: #0a0f1f;
+  --foreground: #e6ebf5;
+
+  --color-slate-50: #0e1628;
+  --color-slate-100: #172039;
+  --color-slate-200: #26324e;
+  --color-slate-300: #34436a;
+  --color-slate-400: #7e8ca8;
+  --color-slate-500: #98a6bf;
+  --color-slate-600: #aebace;
+  --color-slate-700: #c5cfde;
+  --color-slate-800: #dce4f0;
+  --color-slate-900: #f3f6fb;
+
+  --color-indigo-50: rgba(99, 102, 241, 0.14);
+  --color-indigo-100: rgba(99, 102, 241, 0.22);
+  --color-indigo-200: rgba(129, 140, 248, 0.38);
+  --color-indigo-500: #818cf8;
+  --color-indigo-600: #6366f1;
+  --color-indigo-700: #a5b4fc;
+  --color-indigo-800: #c7d2fe;
+  --color-indigo-900: #e0e7ff;
+
+  --color-amber-50: rgba(245, 158, 11, 0.12);
+  --color-amber-100: rgba(245, 158, 11, 0.2);
+  --color-amber-200: rgba(245, 158, 11, 0.4);
+  --color-amber-600: #fbbf24;
+  --color-amber-700: #fcd34d;
+  --color-amber-800: #fde68a;
+  --color-amber-900: #fef3c7;
+
+  --color-red-50: rgba(239, 68, 68, 0.12);
+  --color-red-100: rgba(239, 68, 68, 0.2);
+  --color-red-200: rgba(239, 68, 68, 0.4);
+  --color-red-600: #f87171;
+  --color-red-700: #fca5a5;
+  --color-red-800: #fecaca;
+  --color-red-900: #fee2e2;
+
+  --color-emerald-50: rgba(16, 185, 129, 0.12);
+  --color-emerald-100: rgba(16, 185, 129, 0.2);
+  --color-emerald-200: rgba(16, 185, 129, 0.4);
+  --color-emerald-600: #34d399;
+  --color-emerald-700: #6ee7b7;
+  --color-emerald-800: #a7f3d0;
+  --color-emerald-900: #d1fae5;
+}
+
+/* white is also the text colour on coloured buttons, so only the background utility is re-pointed. */
+.dark .bg-white { background-color: #101830; }
+.dark .bg-slate-900 { background-color: #4f46e5; }
+.dark .hover\:bg-slate-700:hover { background-color: #6366f1; }
+.dark .shadow-sm, .dark .shadow-xl { box-shadow: 0 1px 2px rgba(0, 0, 0, 0.5), 0 0 0 1px rgba(148, 163, 184, 0.08); }
+.dark .skeleton-shimmer::after { background: linear-gradient(90deg, transparent, rgba(148, 163, 184, 0.14), transparent); }
+
+/* The page behind everything: flat in light mode, a deep navy with violet and teal glows in dark mode. */
+.app-bg { background-color: #f1f5f9; }
+.dark .app-bg {
+  background-color: #0a0f1f;
+  background-image:
+    radial-gradient(900px 520px at 100% 0%, rgba(20, 184, 166, 0.16), transparent 60%),
+    radial-gradient(800px 600px at 18% 100%, rgba(99, 70, 229, 0.2), transparent 60%),
+    radial-gradient(700px 500px at 0% 0%, rgba(79, 70, 229, 0.12), transparent 60%);
+  background-attachment: fixed;
+}
+.dark .app-sidebar { background-color: rgba(5, 9, 22, 0.62); border-color: rgba(148, 163, 184, 0.14); }
+.app-sidebar { background-color: rgba(255, 255, 255, 0.7); }
+
+/* Code in dark mode (highlight.js, same token classes as the light theme above). */
+.dark .hljs { color: #e6edf3; }
+.dark .hljs-comment, .dark .hljs-quote { color: #8b949e; }
+.dark .hljs-keyword, .dark .hljs-selector-tag, .dark .hljs-literal, .dark .hljs-built_in, .dark .hljs-doctag { color: #ff7b72; }
+.dark .hljs-string, .dark .hljs-regexp, .dark .hljs-addition { color: #a5d6ff; }
+.dark .hljs-number, .dark .hljs-meta, .dark .hljs-attr, .dark .hljs-attribute { color: #79c0ff; }
+.dark .hljs-title, .dark .hljs-section, .dark .hljs-type, .dark .hljs-class .hljs-title { color: #d2a8ff; }
+.dark .hljs-variable, .dark .hljs-template-variable, .dark .hljs-name, .dark .hljs-selector-id, .dark .hljs-selector-class, .dark .hljs-symbol, .dark .hljs-bullet { color: #ffa657; }
+.dark .hljs-deletion { color: #ffdcd7; background: rgba(248, 81, 73, 0.25); }
