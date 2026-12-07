@@ -14,9 +14,6 @@ export const ACTIVITY_ROUTES = [
   "/settings/auth",
   "/settings/branding",
   "/settings/prism",
-  "/settings/roles",
-  "/settings/users",
-  "/settings/users/registrations",
 ] as const;
 
 const MAX_PATH_LENGTH = 200;

@@ -17,12 +17,8 @@ beforeEach(() => {
 });
 
 describe("PUT /api/prism/pull-requests/[id]/executor", () => {
-  it("signed out is 401 and nothing is called; a person without prism_access (an administrator included) is 403", async () => {
+  it("signed out is 401 and nothing is called", async () => {
     expect((await call("1", { userId: 2 })).status).toBe(401);
-    auth.user = { id: 5, role: "user", extraPermissions: null };
-    expect((await call("1", { userId: 2 })).status).toBe(403);
-    auth.user = { id: 5, role: "admin", extraPermissions: null }; // prism_manage is not a content permission
-    expect((await call("1", { userId: 2 })).status).toBe(403);
     expect(setExecutor).not.toHaveBeenCalled();
   });
   it("validates the id and the body before anything is looked up", async () => {

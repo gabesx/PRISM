@@ -3,7 +3,6 @@
 import { useCallback, useEffect, useState } from "react";
 import type { HealthSnapshot } from "@/lib/prism/installations";
 import type { RepositoryListItem } from "@/lib/prism/repositories";
-import type { CapabilityUser, GrantListItem } from "@/lib/prism/grants";
 
 // Settings > PRISM Integration (Phase A, read-only). Everything here talks to /api/prism/*; the browser never sees a GitHub credential, and
 // repositories and people are always named by internal id.
@@ -35,30 +34,21 @@ const when = (iso: string | null) => (iso ? new Date(iso).toLocaleString() : "ne
 export default function PrismSettings({ initialHealth }: { initialHealth: HealthSnapshot }) {
   const [health, setHealth] = useState(initialHealth);
   const [repos, setRepos] = useState<RepositoryListItem[]>([]);
-  const [grants, setGrants] = useState<GrantListItem[]>([]);
-  const [users, setUsers] = useState<CapabilityUser[]>([]);
   const [notice, setNotice] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [account, setAccount] = useState(initialHealth.accountLogin);
-  const [grantUser, setGrantUser] = useState("");
-  const [grantRepo, setGrantRepo] = useState("");
-  const [grantLevel, setGrantLevel] = useState<"viewer" | "commenter">("viewer");
 
   const load = useCallback(async () => {
-    const [h, r, g, u] = await Promise.all([
+    const [h, r] = await Promise.all([
       call<{ health: HealthSnapshot }>("/api/prism/health"),
       call<{ repositories: RepositoryListItem[] }>("/api/prism/repositories"),
-      call<{ grants: GrantListItem[] }>("/api/prism/grants"),
-      call<{ users: CapabilityUser[] }>("/api/prism/capabilities"),
     ]);
-    return { h, r, g, u };
+    return { h, r };
   }, []);
 
   const apply = useCallback((d: Awaited<ReturnType<typeof load>>) => {
     if (d.h.success) setHealth(d.h.health);
     if (d.r.success) setRepos(d.r.repositories);
-    if (d.g.success) setGrants(d.g.grants);
-    if (d.u.success) setUsers(d.u.users);
   }, []);
 
   const refresh = useCallback(async () => apply(await load()), [apply, load]);
@@ -235,7 +225,7 @@ export default function PrismSettings({ initialHealth }: { initialHealth: Health
         <h2 id="prism-repos" className="text-sm font-semibold text-slate-800">
           Repositories
         </h2>
-        <p className="text-sm text-slate-500 mt-1">Discovered repositories grant nothing. Onboard the ones PRISM may use, then grant people access to them.</p>
+        <p className="text-sm text-slate-500 mt-1">Discovered repositories are not readable. Onboard the ones PRISM may use: everyone who signs in can then open them.</p>
         {repos.length === 0 ? (
           <p className="mt-3 text-sm text-slate-500">No repositories discovered yet.</p>
         ) : (
@@ -246,7 +236,6 @@ export default function PrismSettings({ initialHealth }: { initialHealth: Health
                 <tr>
                   <th className="py-1 pr-4 font-medium">Repository</th>
                   <th className="py-1 pr-4 font-medium">Status</th>
-                  <th className="py-1 pr-4 font-medium">Grants</th>
                   <th className="py-1 font-medium">
                     <span className="sr-only">Actions</span>
                   </th>
@@ -259,7 +248,6 @@ export default function PrismSettings({ initialHealth }: { initialHealth: Health
                       {r.fullName} {r.isPrivate ? "" : "(public)"} {r.isArchived ? "(archived)" : ""}
                     </td>
                     <td className="py-1.5 pr-4">{r.status}</td>
-                    <td className="py-1.5 pr-4">{r.grantCount}</td>
                     <td className="py-1.5 text-right">
                       {(r.status === "discovered" || r.status === "disabled") && (
                         <button type="button" className={btn} disabled={busy} onClick={() => void act(() => call(`/api/prism/repositories/${r.id}`, { method: "PATCH", body: JSON.stringify({ status: "onboarded" }) }), `${r.fullName} onboarded.`)}>
@@ -271,127 +259,6 @@ export default function PrismSettings({ initialHealth }: { initialHealth: Health
                           Disable
                         </button>
                       )}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        )}
-      </section>
-
-      <section className={card} aria-labelledby="prism-access">
-        <h2 id="prism-access" className="text-sm font-semibold text-slate-800">
-          Access
-        </h2>
-        <p className="text-sm text-slate-500 mt-1">
-          A person needs the PRISM capability <em>and</em> a grant on a repository. Administering PRISM does not give access to any repository. Commenting arrives in a later phase; the commenter level is stored but does nothing yet.
-        </p>
-
-        <h3 className="mt-4 text-sm font-medium text-slate-700">Capabilities</h3>
-        <div className="mt-2 overflow-x-auto max-h-64">
-          <table className="w-full text-sm">
-            <caption className="sr-only">PRISM capabilities per person</caption>
-            <thead className="text-left text-slate-500">
-              <tr>
-                <th className="py-1 pr-4 font-medium">Person</th>
-                <th className="py-1 pr-4 font-medium">Open PRISM</th>
-                <th className="py-1 font-medium">Comment (later)</th>
-              </tr>
-            </thead>
-            <tbody>
-              {users.map((u) => (
-                <tr key={u.id} className="border-t border-slate-100">
-                  <td className="py-1.5 pr-4">
-                    {u.name} <span className="text-slate-400">{u.email}</span>
-                  </td>
-                  {(["prism_access", "prism_comment"] as const).map((cap) => (
-                    <td key={cap} className="py-1.5 pr-4">
-                      <input
-                        type="checkbox"
-                        aria-label={`${cap === "prism_access" ? "Open PRISM" : "Comment"} for ${u.name}`}
-                        checked={u.capabilities[cap]}
-                        disabled={busy}
-                        onChange={(e) => void act(() => call("/api/prism/capabilities", { method: "PUT", body: JSON.stringify({ userId: u.id, capability: cap, enabled: e.target.checked }) }), "Capability saved.")}
-                      />
-                    </td>
-                  ))}
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-
-        <h3 className="mt-5 text-sm font-medium text-slate-700">Repository grants</h3>
-        <form
-          className="mt-2 flex flex-wrap items-end gap-2"
-          onSubmit={(e) => {
-            e.preventDefault();
-            void act(() => call("/api/prism/grants", { method: "POST", body: JSON.stringify({ userId: Number(grantUser), repositoryId: Number(grantRepo), level: grantLevel }) }), "Grant saved.");
-          }}
-        >
-          <label className="text-sm text-slate-700">
-            <span className="block text-slate-500">Person</span>
-            <select className={input} value={grantUser} onChange={(e) => setGrantUser(e.target.value)} required>
-              <option value="">Choose…</option>
-              {users.map((u) => (
-                <option key={u.id} value={u.id}>
-                  {u.name}
-                </option>
-              ))}
-            </select>
-          </label>
-          <label className="text-sm text-slate-700">
-            <span className="block text-slate-500">Repository</span>
-            <select className={input} value={grantRepo} onChange={(e) => setGrantRepo(e.target.value)} required>
-              <option value="">Choose…</option>
-              {onboarded.map((r) => (
-                <option key={r.id} value={r.id}>
-                  {r.fullName}
-                </option>
-              ))}
-            </select>
-          </label>
-          <label className="text-sm text-slate-700">
-            <span className="block text-slate-500">Level</span>
-            <select className={input} value={grantLevel} onChange={(e) => setGrantLevel(e.target.value as "viewer" | "commenter")}>
-              <option value="viewer">viewer</option>
-              <option value="commenter">commenter</option>
-            </select>
-          </label>
-          <button type="submit" className={btn} disabled={busy || !grantUser || !grantRepo}>
-            Grant
-          </button>
-        </form>
-        {grants.length === 0 ? (
-          <p className="mt-3 text-sm text-slate-500">No grants yet.</p>
-        ) : (
-          <div className="mt-3 overflow-x-auto">
-            <table className="w-full text-sm">
-              <caption className="sr-only">Active repository grants</caption>
-              <thead className="text-left text-slate-500">
-                <tr>
-                  <th className="py-1 pr-4 font-medium">Person</th>
-                  <th className="py-1 pr-4 font-medium">Repository</th>
-                  <th className="py-1 pr-4 font-medium">Level</th>
-                  <th className="py-1 font-medium">
-                    <span className="sr-only">Actions</span>
-                  </th>
-                </tr>
-              </thead>
-              <tbody>
-                {grants.map((g) => (
-                  <tr key={g.id} className="border-t border-slate-100">
-                    <td className="py-1.5 pr-4">
-                      {g.userName}
-                      {!g.hasAccessCapability && <span className="ml-2 text-amber-700">no PRISM capability yet</span>}
-                    </td>
-                    <td className="py-1.5 pr-4">{g.repositoryName}</td>
-                    <td className="py-1.5 pr-4">{g.level}</td>
-                    <td className="py-1.5 text-right">
-                      <button type="button" className={btn} disabled={busy} onClick={() => void act(() => call(`/api/prism/grants?id=${g.id}`, { method: "DELETE" }), "Grant revoked.")}>
-                        Revoke
-                      </button>
                     </td>
                   </tr>
                 ))}

@@ -49,7 +49,7 @@ export function checkLocation(raw: unknown): { ok: true; location: { path: strin
   return { ok: true, location: { path, line, side } };
 }
 
-type Actor = Pick<User, "id" | "role" | "extraPermissions">;
+type Actor = Pick<User, "id" | "role">;
 
 /** Who can be @mentioned on a pull request of this repository: active accounts with an active grant AND the right to open PRISM. */
 async function mentionable(repositoryId: number): Promise<Person[]> {

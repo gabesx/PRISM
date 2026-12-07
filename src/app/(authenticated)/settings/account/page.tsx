@@ -2,8 +2,6 @@ import { getCurrentUser, getSessionId, hasPassword, hasPermission } from "@/lib/
 import { findIdentityForUser } from "@/lib/identities";
 import { hasRecentReauth } from "@/lib/reauth";
 import { effectivePasswordEnabled, readAuthConfig } from "@/lib/config/authConfig";
-import { loadRoles } from "@/lib/roles/store";
-import { roleKeyOf } from "@/lib/roles/session";
 import { getGoogleProviderState, isGoogleOperational } from "@/lib/oidc/googleConfig";
 import ChangePasswordForm from "@/components/ChangePasswordForm";
 import ConnectedAccounts from "@/components/ConnectedAccounts";
@@ -22,19 +20,16 @@ export default async function AccountPage({ searchParams }: { searchParams: Prom
   if (!user) return null;
   const params = await searchParams;
 
-  const [identity, recent, operational, cfg, roles] = await Promise.all([
+  const [identity, recent, operational, cfg] = await Promise.all([
     findIdentityForUser(user.id, "google"),
     getSessionId().then((id) => hasRecentReauth(id)),
     isGoogleOperational(),
     readAuthConfig(),
-    loadRoles(),
   ]);
   // With email & password sign-in switched off there is no password to use, so there is nothing to change. The one exception is a person an
   // administrator has forced to set a new password: every other page is locked until they do, so the form stays for them rather than trapping them.
   const passwordSignIn = effectivePasswordEnabled(cfg);
   const showChangePassword = hasPassword(user) && (passwordSignIn || user.mustChangePassword);
-  const roleKey = roleKeyOf(user);
-  const roleLabel = roles.get(roleKey)?.label ?? roleKey;
   // Until Google is switched on for everyone, an administrator may connect their own account so the provider can be verified end to end.
   const adminPreview = !operational && hasPermission(user, "manage_settings") && (await getGoogleProviderState()).state === "verified";
   const outcome = params.google_link ?? params.google_reauth;
@@ -51,7 +46,7 @@ export default async function AccountPage({ searchParams }: { searchParams: Prom
       <div>
         <h1 className="text-xl font-semibold text-slate-900">My account</h1>
         <p className="text-sm text-slate-500 mt-1">
-          Signed in as <strong>{user.name}</strong> ({user.email}). Role: <strong>{roleLabel}</strong>.
+          Signed in as <strong>{user.name}</strong> ({user.email}).
         </p>
       </div>
       {canLinkGithub && (

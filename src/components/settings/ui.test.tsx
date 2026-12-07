@@ -9,11 +9,9 @@ const { SettingsCheckboxCard, SettingsSaveBar, SettingsTabs } = await import("./
 const { default: SettingsNav } = await import("../SettingsNav");
 
 const items = [
-  { label: "General", href: "/settings" },
   { label: "Branding & Appearance", href: "/settings/branding" },
-  { label: "Team Roster", href: "/settings/squad" },
-  { label: "Quality Sources", href: "/performance/quality/sources" },
-  { label: "Roles & Access", href: "/settings/roles" },
+  { label: "Authentication & SSO", href: "/settings/auth" },
+  { label: "PRISM Integration", href: "/settings/prism" },
 ];
 const nav = (p: string) => {
   path.current = p;
@@ -26,12 +24,8 @@ describe("SettingsNav sidebar", () => {
     expect(html.match(/aria-current="page"/g)).toHaveLength(2);
     for (const h of ["Application", "Security &amp; Access"]) expect(html).toContain(h);
   });
-  it("does not mark General active on a sub-page", () => {
-    const html = nav("/settings/roles");
-    expect(html).not.toMatch(/href="\/settings"[^>]*aria-current|aria-current="page"[^>]*href="\/settings"/);
-  });
   it("renders every item as a real link and the page content beside it", () => {
-    const html = nav("/settings");
+    const html = nav("/settings/prism");
     for (const it of items) expect(html).toContain(`href="${it.href}"`);
     expect(html).toContain("content");
   });

@@ -14,7 +14,6 @@ const { prisma } = await import("@/lib/db");
 const inbox = await import("./inbox");
 const { LEASE_MS, MAX_DELIVERY_ATTEMPTS } = await import("./constants");
 const { grantLevelFor, readableRepositories } = await import("./scope");
-const { addGrant, revokeGrant, setCapability } = await import("./grants");
 const { setRepositoryStatus } = await import("./repositories");
 const { reconcileOne, runReconciliation, upsertInstallation } = await import("./installations");
 const { sweepInbox } = await import("./process");
@@ -37,7 +36,6 @@ const uid = () => `00000000-0000-4000-8000-${String(++seq).padStart(12, "0")}`;
 
 async function clean() {
   await prisma.prismWebhookDelivery.deleteMany({});
-  await prisma.prismRepositoryGrant.deleteMany({});
   await prisma.prismRepository.deleteMany({});
   await prisma.prismInstallation.deleteMany({});
   await prisma.$executeRawUnsafe(`delete from audit_logs where action like 'prism.%'`);
@@ -144,102 +142,27 @@ describe("webhook inbox: leased processing recovers abandoned deliveries", () =>
   });
 });
 
-describe("repository scope: default deny through real joins", () => {
-  it("no grant, no access; an active grant on an onboarded repository of an active installation opens exactly that repository", async () => {
-    const { inst, repo } = await world();
-    const other = await prisma.prismRepository.create({ data: { githubId: BigInt(5002), installationId: inst.id, fullName: "allofresh/other", status: "onboarded" } });
-    const u = await makeUser("a");
-    expect(await readableRepositories(u.id)).toEqual([]);
-    await prisma.prismRepositoryGrant.create({ data: { userId: u.id, repositoryId: repo.id, level: "viewer" } });
-    expect((await readableRepositories(u.id)).map((r) => r.fullName)).toEqual(["allofresh/wms"]);
-    expect(await grantLevelFor(u.id, repo.id)).toBe("viewer");
-    expect(await grantLevelFor(u.id, other.id)).toBeNull(); // cross-repository
-  });
-  it("another person's grant is not mine", async () => {
-    const { repo } = await world();
-    const a = await makeUser("a");
-    const b = await makeUser("b");
-    await prisma.prismRepositoryGrant.create({ data: { userId: a.id, repositoryId: repo.id, level: "commenter" } });
-    expect(await grantLevelFor(b.id, repo.id)).toBeNull();
-  });
-  it("revocation, a disabled or removed or merely discovered repository, and a suspended or uninstalled installation each cut access at once", async () => {
+describe("repository scope: every account may open every onboarded repository of an active installation", () => {
+  it("a repository is readable (as commenter) for anyone only while it is onboarded and its installation is active", async () => {
     const { inst, repo } = await world();
     const u = await makeUser("a");
-    const g = await prisma.prismRepositoryGrant.create({ data: { userId: u.id, repositoryId: repo.id, level: "viewer" } });
     const allowed = async () => (await grantLevelFor(u.id, repo.id)) !== null;
     expect(await allowed()).toBe(true);
+    expect(await grantLevelFor(u.id, repo.id)).toBe("commenter");
+    expect((await readableRepositories(u.id)).map((r) => r.fullName)).toEqual(["allofresh/wms"]);
     for (const status of ["disabled", "removed", "discovered"]) {
       await prisma.prismRepository.update({ where: { id: repo.id }, data: { status } });
       expect(await allowed(), status).toBe(false);
     }
     await prisma.prismRepository.update({ where: { id: repo.id }, data: { status: "onboarded" } });
-    expect(await allowed()).toBe(true);
     for (const status of ["suspended", "uninstalled"]) {
       await prisma.prismInstallation.update({ where: { id: inst.id }, data: { status } });
       expect(await allowed(), status).toBe(false);
     }
-    await prisma.prismInstallation.update({ where: { id: inst.id }, data: { status: "active" } });
-    expect(await allowed()).toBe(true);
-    await prisma.prismRepositoryGrant.update({ where: { id: g.id }, data: { revokedAt: new Date() } });
-    expect(await allowed()).toBe(false);
   });
 });
 
-describe("grants, capabilities and onboarding (audited)", () => {
-  it("the database allows one ACTIVE grant per person and repository, but history may repeat", async () => {
-    const { repo } = await world();
-    const u = await makeUser("a");
-    const first = await prisma.prismRepositoryGrant.create({ data: { userId: u.id, repositoryId: repo.id, level: "viewer" } });
-    await expect(prisma.prismRepositoryGrant.create({ data: { userId: u.id, repositoryId: repo.id, level: "commenter" } })).rejects.toThrow();
-    await prisma.prismRepositoryGrant.update({ where: { id: first.id }, data: { revokedAt: new Date() } });
-    await expect(prisma.prismRepositoryGrant.create({ data: { userId: u.id, repositoryId: repo.id, level: "commenter" } })).resolves.toBeTruthy();
-  });
-  it("rejects a level or status outside the closed vocabulary at the database", async () => {
-    const { inst, repo } = await world();
-    const u = await makeUser("a");
-    await expect(prisma.prismRepositoryGrant.create({ data: { userId: u.id, repositoryId: repo.id, level: "owner" } })).rejects.toThrow();
-    await expect(prisma.prismRepository.update({ where: { id: repo.id }, data: { status: "archived" } })).rejects.toThrow();
-    await expect(prisma.prismInstallation.update({ where: { id: inst.id }, data: { status: "gone" } })).rejects.toThrow();
-  });
-  it("addGrant: adds, is idempotent, changes level, refuses a non-onboarded repository and an inactive person; revoke ends it", async () => {
-    const { inst, repo } = await world();
-    const admin = await makeUser("admin", { role: "admin" });
-    const u = await makeUser("a");
-    const gone = await makeUser("gone", { isActive: false });
-    const added = await addGrant({ userId: u.id, repositoryId: repo.id, level: "viewer", actorId: admin.id });
-    expect(added).toMatchObject({ ok: true, changed: "added" });
-    expect(await addGrant({ userId: u.id, repositoryId: repo.id, level: "viewer", actorId: admin.id })).toMatchObject({ ok: true, changed: "unchanged" });
-    expect(await addGrant({ userId: u.id, repositoryId: repo.id, level: "commenter", actorId: admin.id })).toMatchObject({ ok: true, changed: "level_changed" });
-    expect(await grantLevelFor(u.id, repo.id)).toBe("commenter");
-    expect(await addGrant({ userId: gone.id, repositoryId: repo.id, level: "viewer", actorId: admin.id })).toEqual({ ok: false, reason: "user_not_found" });
-    const discovered = await prisma.prismRepository.create({ data: { githubId: BigInt(5003), installationId: inst.id, fullName: "allofresh/new", status: "discovered" } });
-    expect(await addGrant({ userId: u.id, repositoryId: discovered.id, level: "viewer", actorId: admin.id })).toEqual({ ok: false, reason: "repository_not_onboarded" });
-    expect(await addGrant({ userId: u.id, repositoryId: 999999, level: "viewer", actorId: admin.id })).toEqual({ ok: false, reason: "repository_not_found" });
-    expect(await revokeGrant((added as { id: number }).id, admin.id)).toBe(true);
-    expect(await revokeGrant((added as { id: number }).id, admin.id)).toBe(false);
-    expect(await grantLevelFor(u.id, repo.id)).toBeNull();
-    const actions = (await prisma.auditLog.findMany({ where: { action: { startsWith: "prism." } }, orderBy: { id: "asc" } })).map((a) => a.action);
-    expect(actions).toEqual(["prism.grant_added", "prism.grant_level_changed", "prism.grant_revoked"]);
-  });
-  it("two administrators granting the same person at the same moment leave exactly one active grant", async () => {
-    const { repo } = await world();
-    const admin = await makeUser("admin", { role: "admin" });
-    const u = await makeUser("a");
-    await Promise.all([1, 2, 3].map(() => addGrant({ userId: u.id, repositoryId: repo.id, level: "viewer", actorId: admin.id })));
-    expect(await prisma.prismRepositoryGrant.count({ where: { userId: u.id, revokedAt: null } })).toBe(1);
-  });
-  it("setCapability edits only prism_access / prism_comment, keeps other extra permissions, and audits the change", async () => {
-    const admin = await makeUser("admin", { role: "admin" });
-    const u = await makeUser("a", { extraPermissions: JSON.stringify(["delivery_configure"]) });
-    expect(await setCapability({ userId: u.id, capability: "prism_access", enabled: true, actorId: admin.id })).toBe("ok");
-    expect(JSON.parse((await prisma.user.findUnique({ where: { id: u.id } }))!.extraPermissions!).sort()).toEqual(["delivery_configure", "prism_access"]);
-    await setCapability({ userId: u.id, capability: "prism_access", enabled: true, actorId: admin.id }); // no change, no second audit row
-    await setCapability({ userId: u.id, capability: "prism_access", enabled: false, actorId: admin.id });
-    expect(JSON.parse((await prisma.user.findUnique({ where: { id: u.id } }))!.extraPermissions!)).toEqual(["delivery_configure"]);
-    expect(await prisma.auditLog.count({ where: { action: "prism.capability_changed" } })).toBe(2);
-    expect(await setCapability({ userId: 999999, capability: "prism_access", enabled: true, actorId: admin.id })).toBe("user_not_found");
-    expect(await setCapability({ userId: u.id, capability: "prism_manage" as never, enabled: true, actorId: admin.id })).toBe("user_not_found"); // never assignable here
-  });
+describe("onboarding (audited)", () => {
   it("onboarding moves only along discovered/disabled -> onboarded -> disabled; removed can never be onboarded by hand; audited", async () => {
     const { inst } = await world();
     const admin = await makeUser("admin", { role: "admin" });
@@ -300,7 +223,7 @@ describe("reconciliation: GitHub is the source of truth, not the webhooks", () =
     expect(gh.seen).toHaveLength(0);
     expect(await prisma.prismInstallation.count()).toBe(0);
   });
-  it("marks repositories GitHub no longer lists as removed (access ends, grants stay as inert history) and audits it; a repository that returns must be onboarded again", async () => {
+  it("marks repositories GitHub no longer lists as removed (access ends) and audits it; a repository that returns must be onboarded again", async () => {
     await setSetting("prism.github.account_login", "allofresh");
     const gh = fakeGithub({ installations: [ghInst(9001)], repos: { "9001": [ghRepo(1, "wms"), ghRepo(2, "mcs")] } });
     await runReconciliation({ creds, fetch: gh.f });
@@ -308,8 +231,7 @@ describe("reconciliation: GitHub is the source of truth, not the webhooks", () =
     const u = await makeUser("a");
     const mcs = (await prisma.prismRepository.findFirst({ where: { fullName: "allofresh/mcs" } }))!;
     await setRepositoryStatus(mcs.id, "onboarded", admin.id);
-    await addGrant({ userId: u.id, repositoryId: mcs.id, level: "viewer", actorId: admin.id });
-    expect(await grantLevelFor(u.id, mcs.id)).toBe("viewer");
+    expect(await grantLevelFor(u.id, mcs.id)).toBe("commenter");
 
     gh.seen.length = 0;
     const gone = fakeGithub({ installations: [ghInst(9001)], repos: { "9001": [ghRepo(1, "wms")] } });
@@ -317,7 +239,6 @@ describe("reconciliation: GitHub is the source of truth, not the webhooks", () =
     await runReconciliation({ creds, fetch: gone.f });
     expect((await prisma.prismRepository.findUnique({ where: { id: mcs.id } }))?.status).toBe("removed");
     expect(await grantLevelFor(u.id, mcs.id)).toBeNull();
-    expect(await prisma.prismRepositoryGrant.count({ where: { repositoryId: mcs.id, revokedAt: null } })).toBe(1); // history kept, inert
     expect(await prisma.auditLog.count({ where: { action: "prism.repository_removed" } })).toBe(1);
 
     clearTokenCache();

@@ -128,18 +128,16 @@ describe("admin views write to the audit log", () => {
 });
 
 describe("who is recorded", () => {
-  const base = { role: "manager", extraPermissions: null, mustChangePassword: false };
+  const base = { role: "manager", mustChangePassword: false };
 
-  it("records users with access_performance", () => {
+  it("records every signed-in user", () => {
     expect(store.canRecordActivity(base)).toBe(true);
     expect(store.canRecordActivity({ ...base, role: "admin" })).toBe(true);
     expect(store.canRecordActivity({ ...base, role: "supervisor" })).toBe(true);
-    expect(store.canRecordActivity({ ...base, role: "user", extraPermissions: JSON.stringify(["access_performance"]) })).toBe(true);
+    expect(store.canRecordActivity({ ...base, role: "user" })).toBe(true);
   });
 
-  it("does not record the user role without the grant, an unknown role, or an account that must change its password", () => {
-    expect(store.canRecordActivity({ ...base, role: "user" })).toBe(false);
-    expect(store.canRecordActivity({ ...base, role: "guest" })).toBe(false);
+  it("does not record an account that must change its password", () => {
     expect(store.canRecordActivity({ ...base, mustChangePassword: true })).toBe(false);
   });
 });

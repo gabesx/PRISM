@@ -732,7 +732,7 @@ export default function AuthSettingsForm({
                         These exact Google accounts may use Google sign-in even
                         though they are not at an allowed domain (a contractor
                         on a personal address, say). They still need an account
-                        here, or an approved request when registration is on.
+                        here.
                         Changing this list does not switch Google off.
                       </p>
                     </div>
@@ -816,9 +816,8 @@ export default function AuthSettingsForm({
               <legend className="sr-only">Registration mode</legend>
               {(
                 [
-                  ["disabled", "Disabled", "Nobody can register. An administrator creates every account."],
-                  ["invitation", "Invitation only", "An administrator creates each account in advance."],
-                  ["approval", "Approval", "People from an allowed domain can request access; an administrator approves or rejects each request."],
+                  ["disabled", "Disabled", "Nobody can register. Accounts are created with `npm run user:create`."],
+                  ["invitation", "Invitation only", "Each account is created in advance (`npm run user:create`)."],
                 ] as const
               ).map(([value, label, hint]) => (
                 <label key={value} className="flex items-start gap-2 text-sm text-slate-700">
@@ -835,19 +834,6 @@ export default function AuthSettingsForm({
                   </span>
                 </label>
               ))}
-              {draft["registration.mode"] === "approval" && (!googleOn || domains.length === 0) && (
-                <p role="alert" className="text-xs text-amber-700">
-                  Approval needs Google sign-in switched on and at least one allowed domain saved. Saving is refused until both are in place.
-                </p>
-              )}
-              <p className="pt-1 text-sm text-slate-500">
-                Default role for new accounts: <strong className="text-slate-700">User</strong> (least access). The approver picks the final role.
-              </p>
-              <p className="text-sm">
-                <a href="/settings/users/registrations" className="font-medium text-blue-700 hover:underline">
-                  Review registration requests{initial.pendingRegistrations ? ` (${initial.pendingRegistrations} pending)` : ""} →
-                </a>
-              </p>
             </fieldset>
           </section>
 

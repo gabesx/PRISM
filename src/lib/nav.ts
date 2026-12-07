@@ -17,8 +17,6 @@ const SETTINGS_SECTION_BY_PATH: Record<string, SettingsSection> = {
   "/settings": "Application",
   "/settings/branding": "Application",
   "/settings/auth": "Security & Access",
-  "/settings/users": "Security & Access",
-  "/settings/roles": "Security & Access",
   "/settings/prism": "Security & Access",
 };
 
@@ -40,7 +38,7 @@ export function canViewGeneralSettings(role: string): boolean {
 
 /** The pull request views, shown in the PRISM sidebar. Repository administration stays under Settings. */
 const PRISM_ITEMS: NavItem[] = [
-  { label: "Pull Request List", href: "/prism", hint: "Pull requests of your granted repositories" },
+  { label: "Pull Request List", href: "/prism", hint: "Pull requests of your repositories" },
   { label: "Authored by me", href: "/prism/authored", hint: "Pull requests you opened" },
   { label: "Assigned to me", href: "/prism/assigned", hint: "Pull requests assigned to you" },
   { label: "Review Request", href: "/prism/review-requests", hint: "Pull requests waiting for your review" },
@@ -50,11 +48,10 @@ const PRISM_ITEMS: NavItem[] = [
 const PRISM_DOCS_ITEM: NavItem = { label: "GitHub Docs", href: "/prism/docs", hint: "Markdown documents of your GitHub repositories" };
 const PRISM_MENU_ITEMS: NavItem[] = [PRISM_ITEMS[0], PRISM_DOCS_ITEM];
 
-export type NavCaps = { manageRoles?: boolean; manageSettings?: boolean; prismAccess?: boolean; prismManage?: boolean };
+export type NavCaps = { manageSettings?: boolean; prismAccess?: boolean; prismManage?: boolean };
 
-/** `caps` carries delegated rights (a ticked Roles & Access / General page). Unset: Roles & Access follows canManageUsers; General and its siblings are admin-only. */
-export function buildNav(role: string, canManageUsers: boolean, hidden: readonly string[] = [], caps: NavCaps = {}): NavGroup[] {
-  const canManageRoles = caps.manageRoles ?? canManageUsers;
+/** `caps` says what the person may open. Unset: the application settings are admin-only. */
+export function buildNav(role: string, hidden: readonly string[] = [], caps: NavCaps = {}): NavGroup[] {
   const canManageSettings = caps.manageSettings ?? canViewGeneralSettings(role);
   const groups: NavGroup[] = [];
   if (caps.prismAccess) groups.push({ id: "prism", label: "PRISM", items: PRISM_MENU_ITEMS });
@@ -66,8 +63,6 @@ export function buildNav(role: string, canManageUsers: boolean, hidden: readonly
       { label: "Authentication & SSO", href: "/settings/auth", hint: "Sign-in methods, Google & sessions" }
     );
   }
-  if (canManageUsers) settingsItems.push({ label: "User Management", href: "/settings/users", hint: "Accounts, roles & visibility" });
-  if (canManageRoles) settingsItems.push({ label: "Roles & Access", href: "/settings/roles", hint: "Roles and which pages each can open" });
   if (caps.prismManage) settingsItems.push({ label: "PRISM Integration", href: "/settings/prism", hint: "GitHub connection, repositories & access" });
   groups.push({ id: "settings", label: "Settings", items: settingsItems });
 

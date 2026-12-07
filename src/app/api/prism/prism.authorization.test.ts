@@ -6,10 +6,9 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 /**
  * Who may call each PRISM endpoint, through the REAL capability code (lib/prism/access + gate). Only the session lookup, the feature switch
  * and the data layer are replaced. "Passed the gate" is observed as the data layer having been called; a refused call must be shown to have
- * loaded nothing. The matrix is the contract: global capabilities (prism_access / prism_manage) are separate from each other, from
- * access_performance and from repository grants, and prism_manage never stands in for prism_access.
+ * loaded nothing. The matrix is the contract: every signed-in account holds prism_access and prism_comment; only an admin holds prism_manage.
  */
-const auth = { user: null as null | { id: number; role: string; extraPermissions: string | null } };
+const auth = { user: null as null | { id: number; role: string } };
 vi.mock("@/lib/auth", () => ({ getCurrentUser: async () => auth.user, hasPermission: () => true }));
 const flag = { on: true };
 vi.mock("@/lib/prism/flags", () => ({ prismEnabled: async () => flag.on, allowedAccountLogin: async () => "allofresh", GITHUB_LOGIN: /^[A-Za-z0-9-]{1,39}$/ }));
@@ -21,11 +20,6 @@ const data = {
   readable: vi.fn(async () => []),
   listRepos: vi.fn(async () => []),
   setStatus: vi.fn(async () => ({ ok: true, status: "onboarded" })),
-  listGrants: vi.fn(async () => []),
-  addGrant: vi.fn(async () => ({ ok: true, id: 1, changed: "added" })),
-  revoke: vi.fn(async () => true),
-  capUsers: vi.fn(async () => []),
-  setCap: vi.fn(async () => "ok"),
   health: vi.fn(async () => ({ state: "ok" })),
   reconcile: vi.fn(async () => ({ ok: true, error: null, installations: 0, failed: 0 })),
   sweep: vi.fn(async () => ({ claimed: 0, done: 0, failed: 0, pruned: 0 })),
@@ -44,7 +38,6 @@ const data = {
 };
 vi.mock("@/lib/prism/scope", () => ({ readableRepositories: data.readable, grantLevelFor: async () => null }));
 vi.mock("@/lib/prism/repositories", () => ({ listRepositories: data.listRepos, setRepositoryStatus: data.setStatus }));
-vi.mock("@/lib/prism/grants", () => ({ listGrants: data.listGrants, addGrant: data.addGrant, revokeGrant: data.revoke, listCapabilityUsers: data.capUsers, setCapability: data.setCap }));
 vi.mock("@/lib/prism/installations", () => ({ healthSnapshot: data.health, runReconciliationFromEnv: data.reconcile }));
 vi.mock("@/lib/prism/process", () => ({ sweepInbox: data.sweep }));
 vi.mock("@/lib/prism/pulls/executor", () => ({ setExecutor: data.setExecutor }));
@@ -62,11 +55,6 @@ const calls: Call[] = [
   { name: "health check now", need: "manage", offSwitch: "404", load: () => import("./health/route"), method: "POST", url: "health", touched: sum(data.reconcile, data.sweep) },
   { name: "repositories list", need: "manage", offSwitch: "works", load: () => import("./repositories/route"), method: "GET", url: "repositories", touched: sum(data.listRepos) },
   { name: "repository onboard", need: "manage", offSwitch: "404", load: () => import("./repositories/[id]/route"), method: "PATCH", url: "repositories/1", body: { status: "onboarded" }, touched: sum(data.setStatus) },
-  { name: "grants list", need: "manage", offSwitch: "works", load: () => import("./grants/route"), method: "GET", url: "grants", touched: sum(data.listGrants) },
-  { name: "grant add", need: "manage", offSwitch: "404", load: () => import("./grants/route"), method: "POST", url: "grants", body: { userId: 2, repositoryId: 1, level: "viewer" }, touched: sum(data.addGrant) },
-  { name: "grant revoke", need: "manage", offSwitch: "404", load: () => import("./grants/route"), method: "DELETE", url: "grants?id=1", touched: sum(data.revoke) },
-  { name: "capabilities list", need: "manage", offSwitch: "works", load: () => import("./capabilities/route"), method: "GET", url: "capabilities", touched: sum(data.capUsers) },
-  { name: "capability set", need: "manage", offSwitch: "404", load: () => import("./capabilities/route"), method: "PUT", url: "capabilities", body: { userId: 2, capability: "prism_access", enabled: true }, touched: sum(data.setCap) },
   { name: "pull request list", need: "access", offSwitch: "404", load: () => import("./pull-requests/route"), method: "GET", url: "pull-requests", touched: sum(data.list) },
   { name: "pull request list, a personal view", need: "access", offSwitch: "404", load: () => import("./pull-requests/route"), method: "GET", url: "pull-requests?view=authored&q=author%3A%40me", touched: sum(data.list) },
   { name: "pull request filter options", need: "access", offSwitch: "404", load: () => import("./pull-requests/facets/route"), method: "GET", url: "pull-requests/facets", touched: sum(data.facets) },
@@ -96,8 +84,8 @@ const invoke = async (c: Call, params: Record<string, string> = c.params ?? { id
     return 599; // threw after the gate (a stub): the gate itself was passed
   }
 };
-const as = (role: string | null, extra: string[] | null = null) => {
-  auth.user = role ? { id: 5, role, extraPermissions: extra ? JSON.stringify(extra) : null } : null;
+const as = (role: string | null) => {
+  auth.user = role ? { id: 5, role } : null;
 };
 
 beforeEach(() => {
@@ -106,28 +94,29 @@ beforeEach(() => {
 });
 
 describe.each(calls)("$name", (c) => {
-  const holder = c.need === "manage" ? () => as("admin") : c.need === "comment" ? () => as("user", ["prism_access", "prism_comment"]) : () => as("user", ["prism_access"]);
-  // comment routes: prism_access alone must not comment; access routes: admin = prism_manage WITHOUT prism_access
-  const wrongCapability = c.need === "manage" ? () => as("user", ["prism_access", "prism_comment"]) : c.need === "comment" ? () => as("user", ["prism_access"]) : () => as("admin");
+  const holder = c.need === "manage" ? () => as("admin") : () => as("user");
 
   it("refuses no session with 401 and loads nothing", async () => {
     as(null);
     expect(await invoke(c)).toBe(401);
     expect(c.touched()).toBe(0);
   });
-  it("refuses a plain user and a manager/supervisor with no PRISM capability with 403", async () => {
+  it("refuses everyone who is not an admin on a manage route with 403, and loads nothing", async () => {
+    if (c.need !== "manage") return;
     for (const role of ["user", "manager", "supervisor"]) {
       as(role);
       expect(await invoke(c), role).toBe(403);
       expect(c.touched()).toBe(0);
     }
   });
-  it("refuses the other capability: prism_manage does not open prism_access routes, and prism_access/prism_comment do not open manage routes", async () => {
-    wrongCapability();
-    expect(await invoke(c)).toBe(403);
-    expect(c.touched()).toBe(0);
+  it("lets every signed-in account through an access or comment route", async () => {
+    if (c.need === "manage") return;
+    for (const role of ["user", "manager", "supervisor", "admin"]) {
+      as(role);
+      expect([401, 403, 404], role).not.toContain(await invoke(c));
+    }
   });
-  it("lets exactly the holder of its capability through, with no access_performance needed", async () => {
+  it("lets the holder of its capability through", async () => {
     holder();
     const status = await invoke(c);
     expect([401, 403, 404]).not.toContain(status);

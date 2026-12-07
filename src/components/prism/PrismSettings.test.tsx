@@ -36,11 +36,7 @@ describe("PrismSettings markup (server render)", () => {
     expect(html).toContain('aria-live="polite"');
     expect(html).toMatch(/<label[^>]*>[\s\S]*GitHub account whose installation to trust[\s\S]*<input/);
     expect(html).toContain('<caption class="sr-only">Installations</caption>');
-    for (const section of ["prism-conn", "prism-repos", "prism-access"]) expect(html).toContain(`aria-labelledby="${section}"`);
-  });
-  it("says that administering PRISM does not give repository access, and that commenting is not live yet", () => {
-    expect(html).toContain("Administering PRISM does not give access to any repository");
-    expect(html).toContain("Commenting arrives in a later phase");
+    for (const section of ["prism-conn", "prism-repos"]) expect(html).toContain(`aria-labelledby="${section}"`);
   });
   it("disables Check now while PRISM is off, and shows the switch state", () => {
     const off = renderToStaticMarkup(<PrismSettings initialHealth={health({ enabled: false, state: "not_configured", reasons: [] })} />);

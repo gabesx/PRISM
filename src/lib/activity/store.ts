@@ -20,8 +20,8 @@ export type ActivityVisit = {
   durationMs: number;
 };
 
-export function canRecordActivity(user: Pick<User, "role" | "extraPermissions" | "mustChangePassword">): boolean {
-  return hasPermission(user, "access_performance") && !user.mustChangePassword;
+export function canRecordActivity(user: Pick<User, "role" | "mustChangePassword">): boolean {
+  return hasPermission(user, "prism_access") && !user.mustChangePassword;
 }
 
 export async function remainingDailyRows(userId: number, now: Date = new Date()): Promise<number> {

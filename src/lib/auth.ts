@@ -1,5 +1,4 @@
 import { cache } from "react";
-import { applyRoleBase, type SessionUser } from "@/lib/roles/session";
 import { cookies } from "next/headers";
 import { SignJWT, jwtVerify } from "jose";
 import bcrypt from "bcryptjs";
@@ -10,7 +9,6 @@ import { createSessionRow, ensureLegacyCutoff, evaluateLegacy, evaluateSession, 
 import { AuthInfrastructureError, logAuthInfra } from "@/lib/authLog";
 
 export {
-  canManagePersonLeave,
   hasPermission,
   permissionsFor,
 } from "@/lib/permissions";
@@ -169,7 +167,7 @@ export async function getSessionUserId(): Promise<number | null> {
  * client then calls asks again; each of those was a separate `user.findFirst`
  * checked out of a connection pool that background syncs also draw from.
  */
-export const getCurrentUser = cache(async (): Promise<SessionUser | null> => {
+export const getCurrentUser = cache(async (): Promise<User | null> => {
   const claims = await getSessionClaims();
   if (claims == null) return null;
   // Three independent lookups, issued together: the session row adds no round trip of its own. If any of them fails the
@@ -207,8 +205,7 @@ export const getCurrentUser = cache(async (): Promise<SessionUser | null> => {
     const legacyUntil = policy.legacyUntil ?? (await ensureLegacyCutoff(now));
     if (!legacyUntil || !evaluateLegacy(claims.issuedAt, now, { ...policy, legacyUntil }).ok) return null;
   }
-  // A custom role is carried as its base role so every capability check below treats it like that role (see lib/roles/session.ts).
-  return applyRoleBase(user);
+  return user;
 });
 
 /** Require a logged-in user holding `permission`; returns null if not satisfied. */

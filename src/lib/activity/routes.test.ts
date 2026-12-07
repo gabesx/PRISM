@@ -26,7 +26,7 @@ describe("matchActivityRoute", () => {
   });
 
   it("returns the registered pattern for a static page", () => {
-    expect(matchActivityRoute("/settings/roles")).toEqual({ route: "/settings/roles", targetJiraUserId: null });
+    expect(matchActivityRoute("/settings/branding")).toEqual({ route: "/settings/branding", targetJiraUserId: null });
     expect(matchActivityRoute("/prism/review-requests")?.route).toBe("/prism/review-requests");
   });
 

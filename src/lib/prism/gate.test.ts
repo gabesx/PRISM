@@ -38,12 +38,6 @@ describe("repository grants are checked on top of the capability, on every call"
     expect(await status(prismGate("prism_access", { repositoryId: 10 }))).toBe(404);
     expect(await status(prismGate("prism_manage", { repositoryId: 10 }))).toBe(404);
   });
-  it("a grant without the capability is useless: the capability check comes first and loads no grant", async () => {
-    as("user");
-    grants.set("5:10", "commenter");
-    expect(await status(prismGate("prism_access", { repositoryId: 10 }))).toBe(403);
-    expect(grantLevelFor).not.toHaveBeenCalled();
-  });
   it("commenting needs the commenter level (the viewer level is refused with 403) as well as the capability", async () => {
     as("user", ["prism_access", "prism_comment"]);
     grants.set("5:10", "viewer");
@@ -63,8 +57,7 @@ describe("repository grants are checked on top of the capability, on every call"
     expect(await status(prismGate("prism_access"))).toBe(401);
     as("user");
     flag.on = false;
-    expect(await status(prismGate("prism_access"))).toBe(403); // capability before the switch: a stranger cannot learn whether it is on
-    as("user", ["prism_access"]);
+    expect(await status(prismGate("prism_manage"))).toBe(403); // capability before the switch: a non-admin cannot learn whether it is on
     expect(await status(prismGate("prism_access"))).toBe(404);
     expect(await status(prismGate("prism_access", { requireEnabled: false }))).toBe(200);
   });
@@ -79,23 +72,14 @@ describe("parseId", () => {
 });
 
 describe("prismPageUser: the page-level check that does not depend on the layout (a layout is not re-run on client-side navigation)", () => {
-  it("returns the person only with a session, prism_access and the feature switched on", async () => {
+  it("returns the person only with a session and the feature switched on", async () => {
     expect(await prismPageUser()).toBeNull(); // signed out
-    as("user"); // no PRISM capability
-    expect(await prismPageUser()).toBeNull();
-    as("user", ["prism_access"]);
+    as("user");
     expect(await prismPageUser()).toMatchObject({ id: 5 });
   });
-  it("a revoked capability or a feature switched off stops the very next page render", async () => {
-    as("user", ["prism_access"]);
+  it("a feature switched off stops the very next page render", async () => {
+    as("user");
     flag.on = false;
-    expect(await prismPageUser()).toBeNull();
-    flag.on = true;
-    as("user"); // capability removed
-    expect(await prismPageUser()).toBeNull();
-  });
-  it("prism_manage alone does not open content pages (managing is not content access)", async () => {
-    as("admin");
     expect(await prismPageUser()).toBeNull();
   });
 });

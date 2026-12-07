@@ -16,7 +16,6 @@ const {
   destroySession,
   getCurrentUser,
   getSessionUserId,
-  canManagePersonLeave,
   hasPermission,
   hashPassword,
   permissionsFor,
@@ -33,44 +32,15 @@ beforeEach(() => {
 });
 
 describe("permissionsFor", () => {
-  it("grants the documented role defaults (§2.1)", () => {
-    expect(permissionsFor(testUser({ role: "admin" })).sort()).toEqual([
-      "access_performance",
-      "manage_roles",
-      "manage_settings",
-      "manage_users",
-      "prism_manage",
-      "run_backfill",
-    ]);
-    expect(permissionsFor(testUser({ role: "supervisor" }))).toEqual(["access_performance"]);
-    expect(permissionsFor(testUser({ role: "manager" }))).toEqual(["access_performance"]);
-    expect(permissionsFor(testUser({ role: "user" }))).toEqual([]);
+  it("gives every account PRISM access and comment, and only an admin the management permissions", () => {
+    expect(permissionsFor(testUser({ role: "admin" })).sort()).toEqual(["manage_settings", "prism_access", "prism_comment", "prism_manage"]);
+    for (const role of ["supervisor", "manager", "user", "intern"]) expect(permissionsFor(testUser({ role })), role).toEqual(["prism_access", "prism_comment"]);
   });
 
-  it("grants nothing for an unknown role", () => {
-    expect(permissionsFor(testUser({ role: "intern" }))).toEqual([]);
-  });
-
-  it("unions extra permissions onto the role defaults", () => {
-    const user = testUser({ role: "manager", extraPermissions: JSON.stringify(["manage_users"]) });
-    expect(hasPermission(user, "manage_users")).toBe(true);
-    expect(hasPermission(user, "access_performance")).toBe(true);
-  });
-
-  it("ignores malformed or non-string extra permissions instead of throwing", () => {
-    expect(permissionsFor(testUser({ role: "user", extraPermissions: "not json" }))).toEqual([]);
-    expect(
-      permissionsFor(testUser({ role: "user", extraPermissions: JSON.stringify([1, null, "ok"]) }))
-    ).toEqual(["ok"]);
-  });
-});
-
-describe("canManagePersonLeave", () => {
-  it("allows admins and managers, not supervisors", () => {
-    expect(canManagePersonLeave(testUser({ role: "admin" }))).toBe(true);
-    expect(canManagePersonLeave(testUser({ role: "manager" }))).toBe(true);
-    expect(canManagePersonLeave(testUser({ role: "supervisor" }))).toBe(false);
-    expect(canManagePersonLeave(testUser({ role: "user" }))).toBe(false);
+  it("ignores any stored extra permissions: there are no per-person grants", () => {
+    const user = testUser({ role: "manager", extraPermissions: JSON.stringify(["manage_settings"]) });
+    expect(hasPermission(user, "manage_settings")).toBe(false);
+    expect(hasPermission(user, "prism_access")).toBe(true);
   });
 });
 
@@ -195,17 +165,17 @@ describe("requirePermission", () => {
   it("returns the user when the permission is held", async () => {
     db.on("user.findFirst", testUser({ id: 42, role: "admin" }));
     await createSession(42);
-    expect(await requirePermission("manage_users")).toMatchObject({ id: 42 });
+    expect(await requirePermission("manage_settings")).toMatchObject({ id: 42 });
   });
 
   it("returns null when the permission is missing", async () => {
     db.on("user.findFirst", testUser({ id: 42, role: "manager" }));
     await createSession(42);
-    expect(await requirePermission("manage_users")).toBeNull();
+    expect(await requirePermission("manage_settings")).toBeNull();
   });
 
   it("returns null when unauthenticated", async () => {
-    expect(await requirePermission("access_performance")).toBeNull();
+    expect(await requirePermission("prism_access")).toBeNull();
   });
 });
 

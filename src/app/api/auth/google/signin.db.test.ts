@@ -43,7 +43,6 @@ const linkConfirm = await import("./link-confirm/route");
 const reauthRoute = await import("@/app/api/auth/reauth/route");
 const unlinkRoute = await import("@/app/api/auth/identities/unlink/route");
 const setPasswordRoute = await import("@/app/api/auth/set-password/route");
-const adminUnlink = await import("@/app/api/settings/users/identity/route");
 const configRoute = await import("@/app/api/settings/auth/google/route");
 const authSettings = await import("@/app/api/settings/auth/route");
 const publicConfig = await import("@/app/api/public/login-config/route");
@@ -493,28 +492,7 @@ describe("disconnecting", () => {
     expect(await prisma.userIdentity.count({ where: { userId: u.id } })).toBe(1);
   });
 
-  it("the last administrator who can sign in is protected when password sign-in is off", async () => {
-    expect((await updateAuthConfig({ actorId: adminA.id, patch: { "auth.password_enabled": false }, confirmed: true })).ok).toBe(true);
-    as("A");
-    const res = await adminUnlink.POST(req("/api/settings/users/identity", { method: "POST", body: { userId: adminA.id, confirm: true } }));
-    expect(res.status).toBe(422);
-    expect(await prisma.userIdentity.count({ where: { userId: adminA.id } })).toBe(1);
-  });
 
-  it("an administrator removes a user's link only with confirmation, and the user is signed out everywhere", async () => {
-    const u = await mkUser("gs-admin-unlink");
-    await signIn(u, "U");
-    await prisma.userIdentity.create({ data: { userId: u.id, provider: "google", subject: subOf(u), emailAtLink: u.email, linkedAt: new Date() } });
-    as("A");
-    expect((await adminUnlink.POST(req("/api/settings/users/identity", { method: "POST", body: { userId: u.id } }))).status).toBe(422);
-    expect((await adminUnlink.POST(req("/api/settings/users/identity", { method: "POST", body: { userId: u.id, confirm: true } }))).status).toBe(200);
-    expect(await prisma.userIdentity.count({ where: { userId: u.id } })).toBe(0);
-    expect(await prisma.userSession.count({ where: { userId: u.id, revokedAt: null } })).toBe(0);
-    as("B"); // a non-permitted caller
-    const regular = await mkUser("gs-regular");
-    await signIn(regular, "R");
-    expect((await adminUnlink.POST(req("/api/settings/users/identity", { method: "POST", body: { userId: u.id, confirm: true } }))).status).toBe(403);
-  });
 });
 
 describe("password sign-in switched off", () => {

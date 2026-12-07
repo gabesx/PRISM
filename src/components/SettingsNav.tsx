@@ -15,8 +15,6 @@ const ICON_PATHS: Record<string, string> = {
   "/performance/delivery/sources": "M12 8c4.4 0 8-1.3 8-3s-3.6-3-8-3-8 1.3-8 3 3.6 3 8 3ZM4 5v14c0 1.7 3.6 3 8 3s8-1.3 8-3V5M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3",
   "/performance/quality/sources": "M4 3h16a1 1 0 0 1 1 1v6H3V4a1 1 0 0 1 1-1ZM3 14h18v6a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1v-6ZM7 7h.01M7 17h.01",
   "/settings/auth": "M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10Z",
-  "/settings/users": "M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8ZM16 11l2 2 4-4",
-  "/settings/roles": "M7.5 15.5a4.5 4.5 0 1 1 0-1M12 15l9-9M17 6l2 2M15 8l2 2",
   "/settings/prism": "M12 2 2 7l10 5 10-5-10-5ZM2 17l10 5 10-5M2 12l10 5 10-5",
   "/settings/workload-analysis": "M2 7h20v14H2zM16 7V3H8v4M2 13h20",
   "/settings/people-groups": "M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8ZM23 21v-2a4 4 0 0 0-3-3.9M16 3.1a4 4 0 0 1 0 7.8",

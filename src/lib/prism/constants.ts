@@ -7,9 +7,6 @@
  */
 export const PRISM_CAPABILITIES = ["prism_access", "prism_comment", "prism_manage"] as const;
 export type PrismCapability = (typeof PRISM_CAPABILITIES)[number];
-/** The capabilities an administrator may hand to a person from the PRISM settings page. `prism_manage` is never delegated from there. */
-export const ASSIGNABLE_CAPABILITIES = ["prism_access", "prism_comment"] as const;
-export type AssignableCapability = (typeof ASSIGNABLE_CAPABILITIES)[number];
 
 export const GRANT_LEVELS = ["viewer", "commenter"] as const;
 export type GrantLevel = (typeof GRANT_LEVELS)[number];

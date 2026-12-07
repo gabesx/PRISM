@@ -3,13 +3,10 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 /**
  * The PRISM layout is its own authorization boundary. Rendered here as a function (no browser): the returned element tree is searched for the
- * notice or the shell. Proven: prism_access alone opens it WITHOUT access_performance; access_performance alone does not; prism_manage alone
- * does not (it is not a content permission); a switched-off PRISM shows a notice; the shell never offers a performance menu or a link that
- * would answer 403 to a person without performance access.
+ * notice or the shell. Proven: every signed-in person opens it; a switched-off PRISM shows a notice; only an admin is offered the settings link.
  */
-const user = { current: null as null | { id: number; name: string; role: string; extraPermissions: string | null; mustChangePassword: boolean } };
-const performanceAccess = { on: false };
-vi.mock("@/lib/auth", () => ({ getCurrentUser: async () => user.current, hasPermission: (_u: unknown, p: string) => (p === "access_performance" ? performanceAccess.on : false) }));
+const user = { current: null as null | { id: number; name: string; role: string; mustChangePassword: boolean } };
+vi.mock("@/lib/auth", () => ({ getCurrentUser: async () => user.current, hasPermission: (u: { role: string }, p: string) => u.role === "admin" && p === "manage_settings" }));
 vi.mock("next/navigation", () => ({ redirect: (to: string) => { throw new Error(`REDIRECT:${to}`); } }));
 vi.mock("next/headers", () => ({ headers: async () => new Headers({ "x-pathname": "/prism" }) }));
 const flag = { on: true };
@@ -18,9 +15,6 @@ vi.mock("@/lib/activity/store", () => ({ isActivityLogEnabled: async () => false
 vi.mock("@/lib/branding/shell", () => ({ getShellBranding: async () => ({ name: null, logoUrl: null, faviconUrl: null }) }));
 const hiddenIds = { ids: [] as string[] };
 vi.mock("@/lib/shellHidden", () => ({ hiddenFeatureIds: async () => hiddenIds.ids }));
-vi.mock("@/lib/performance/visibility", () => ({ selfJiraUserIds: async () => [7] }));
-const denied = { ids: [] as string[] };
-vi.mock("@/lib/roles/access", () => ({ deniedPagesFor: async () => denied.ids }));
 vi.mock("@/components/ActivityTracker", () => ({ default: () => null }));
 
 const { default: PrismLayout } = await import("./layout");
@@ -41,15 +35,13 @@ const find = (root: ReactNode, name: string): El[] => {
   });
   return out;
 };
-const as = (role: string, extra: string[] = [], perf = false) => {
-  user.current = { id: 5, name: "Sam", role, extraPermissions: extra.length ? JSON.stringify(extra) : null, mustChangePassword: false };
-  performanceAccess.on = perf;
+const as = (role: string) => {
+  user.current = { id: 5, name: "Sam", role, mustChangePassword: false };
 };
 const render = () => PrismLayout({ children: "page" as ReactNode });
 
 beforeEach(() => {
   flag.on = true;
-  denied.ids = [];
   hiddenIds.ids = [];
   user.current = null;
 });
@@ -58,50 +50,28 @@ describe("PrismLayout", () => {
   it("redirects a signed-out visitor to sign in", async () => {
     await expect(render()).rejects.toThrow("REDIRECT:/login?session=expired");
   });
-  it("opens for prism_access WITHOUT access_performance, and shows the PRISM shell, not a notice", async () => {
-    as("user", ["prism_access"], false);
-    const tree = await render();
-    expect(find(tree, "PrismNotice")).toHaveLength(0);
-    const header = find(tree, "AppHeader")[0];
-    expect(header).toBeTruthy();
-    expect(header.props.homeHref).toBe("/prism");
-    const groups = header.props.navGroups as { id: string; items: { href: string }[] }[];
-    expect(groups.map((g) => g.id)).toEqual(["prism"]);
-    expect(groups.flatMap((g) => g.items.map((i) => i.href)).every((h) => h.startsWith("/prism"))).toBe(true); // no performance menu at all
-  });
-  it("refuses access_performance alone: performance access does not open PRISM", async () => {
-    as("manager", [], true);
-    const tree = await render();
-    expect(find(tree, "PrismNotice")[0].props.title).toContain("403");
-    expect(find(tree, "AppHeader")).toHaveLength(0);
-  });
-  it("refuses prism_manage alone (an Admin): administering PRISM is not permission to open repository content", async () => {
-    as("admin", [], true);
-    const tree = await render();
-    expect(find(tree, "PrismNotice")[0].props.title).toContain("403");
+  it("opens for every signed-in person and shows the PRISM shell, not a notice", async () => {
+    for (const role of ["user", "manager", "supervisor"]) {
+      as(role);
+      const tree = await render();
+      expect(find(tree, "PrismNotice"), role).toHaveLength(0);
+      const header = find(tree, "AppHeader")[0];
+      expect(header.props.homeHref).toBe("/prism");
+      const groups = header.props.navGroups as { id: string; items: { href: string }[] }[];
+      expect(groups.map((g) => g.id)).toEqual(["prism"]); // no settings link for a non-admin
+      expect(groups.flatMap((g) => g.items.map((i) => i.href)).every((h) => h.startsWith("/prism"))).toBe(true);
+    }
   });
   it("shows a notice instead of the shell while PRISM is switched off", async () => {
-    as("user", ["prism_access"]);
+    as("user");
     flag.on = false;
     expect(find(await render(), "PrismNotice")[0].props.title).toContain("switched off");
   });
-  it("keeps the PRISM-only menu for a person who cannot open the dashboard, with no link to Settings pages they cannot open", async () => {
-    as("user", ["prism_access"], false);
-    const header = find(await render(), "AppHeader")[0];
-    expect((header.props.navGroups as { id: string }[]).map((g) => g.id)).toEqual(["prism"]);
-    expect(header.props.homeHref).toBe("/prism");
-  });
-  it("adds the PRISM Integration link to the PRISM-only menu for a person who also administers PRISM (that page opens without dashboard access)", async () => {
-    as("user", ["prism_access", "prism_manage"], false);
+  it("adds the PRISM Integration link to the menu of an admin", async () => {
+    as("admin");
     const header = find(await render(), "AppHeader")[0];
     const groups = header.props.navGroups as { id: string; items: { href: string }[] }[];
     expect(groups.map((g) => g.id)).toEqual(["prism", "settings"]);
     expect(groups[1].items.map((i) => i.href)).toEqual(["/settings/prism"]);
-  });
-  it("applies the role's page access: a role denied the PRISM page gets the no-access notice", async () => {
-    as("user", ["prism_access"]);
-    denied.ids = ["prism-home"];
-    const tree = await render();
-    expect(find(tree, "PrismNotice")[0].props.title).toContain("access");
   });
 });

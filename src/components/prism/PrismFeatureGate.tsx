@@ -16,10 +16,9 @@ export function PrismNotice({ title, body }: { title: string; body: string }) {
   );
 }
 
-/** The PRISM counterpart of FeatureGate: the same hidden-page and role-denied rules, with a way back that stays inside PRISM. */
-export default function PrismFeatureGate({ hidden, denied = [], isAdmin, children }: { hidden: string[]; denied?: string[]; isAdmin: boolean; children: React.ReactNode }) {
+/** The PRISM counterpart of FeatureGate: the same hidden-page rule, with a way back that stays inside PRISM. */
+export default function PrismFeatureGate({ hidden, isAdmin, children }: { hidden: string[]; isAdmin: boolean; children: React.ReactNode }) {
   const pathname = usePathname();
-  if (denied.length > 0 && isPathHidden(pathname, denied)) return <PrismNotice title="You don't have access to this page" body="Your role doesn't include this page. Ask an administrator if you need it." />;
   if (isAdmin || !isPathHidden(pathname, hidden)) return <>{children}</>;
   return (
     <div className="max-w-xl mx-auto px-4 py-16 text-center">

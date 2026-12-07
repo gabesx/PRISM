@@ -83,11 +83,6 @@ describe("POST /api/activity — who may call", () => {
     expect(stored()).toEqual([]);
   });
 
-  it("403s a user without access_performance", async () => {
-    await signIn({ id: 5, role: "user" });
-    expect((await POST(request(good()))).status).toBe(403);
-    expect(stored()).toEqual([]);
-  });
 });
 
 describe("POST /api/activity — Origin", () => {
@@ -170,11 +165,11 @@ describe("POST /api/activity — storing", () => {
 
   it("drops paths that are not registered routes (query strings included) and stores the rest", async () => {
     const res = await POST(
-      request(good({ visits: [visit({ path: "/prism?q=1" }), visit({ path: "/nope" }), visit({ path: "/settings/roles" })] }))
+      request(good({ visits: [visit({ path: "/prism?q=1" }), visit({ path: "/nope" }), visit({ path: "/settings/branding" })] }))
     );
     expect(await res.json()).toEqual({ success: true, stored: 1 });
     const { data } = stored()[0].args[0] as { data: Array<{ route: string }> };
-    expect(data.map((d) => d.route)).toEqual(["/settings/roles"]);
+    expect(data.map((d) => d.route)).toEqual(["/settings/branding"]);
   });
 
   it("accepts a full batch of 20", async () => {

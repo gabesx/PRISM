@@ -26,17 +26,14 @@ export function NoAccessNotice({ homeDenied = false }: { homeDenied?: boolean })
  */
 export default function FeatureGate({
   hidden,
-  denied = [],
   isAdmin,
   children,
 }: {
   hidden: string[];
-  denied?: string[];
   isAdmin: boolean;
   children: React.ReactNode;
 }) {
   const pathname = usePathname();
-  if (denied.length > 0 && isPathHidden(pathname, denied)) return <NoAccessNotice />;
   if (isAdmin || !isPathHidden(pathname, hidden)) return <>{children}</>;
   return (
     <div className="max-w-xl mx-auto px-4 py-16 text-center">

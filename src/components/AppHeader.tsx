@@ -247,8 +247,7 @@ function initials(name: string): string {
 }
 
 /** Who is signed in: their page, My account and Sign out. */
-function ProfileMenu({ userName, role, selfJiraUserId }: { userName: string; role: string; selfJiraUserId?: number | null }) {
-  // `role` is the label to show (the person's own role, e.g. "Leads"), not the base role the menus are built from.
+function ProfileMenu({ userName, role }: { userName: string; role: string }) {
   const { open, setOpen, ref, buttonRef, onBlur } = useDisclosure();
   const item = `block w-full rounded-lg px-3 py-2 text-left text-sm text-slate-700 hover:bg-slate-50 ${focusRing}`;
   return (
@@ -277,13 +276,6 @@ function ProfileMenu({ userName, role, selfJiraUserId }: { userName: string; rol
             <span className="mt-0.5 inline-block rounded-full bg-slate-100 px-2 py-0.5 text-xs uppercase tracking-wide text-slate-500">{role}</span>
           </div>
           <ul className="border-t border-slate-100 pt-1">
-            {selfJiraUserId != null && (
-              <li>
-                <Link href={`/performance/people/${selfJiraUserId}`} onClick={() => setOpen(false)} className={item}>
-                  My performance
-                </Link>
-              </li>
-            )}
             <li>
               <Link href={ACCOUNT_HREF} onClick={() => setOpen(false)} className={item}>
                 My account
@@ -302,11 +294,7 @@ function ProfileMenu({ userName, role, selfJiraUserId }: { userName: string; rol
 export default function AppHeader({
   userName,
   role,
-  roleLabel,
-  canManageUsers,
-  canManageRoles,
   canManageSettings,
-  selfJiraUserId,
   hiddenFeatures = [],
   brand,
   canAccessPrism,
@@ -318,11 +306,7 @@ export default function AppHeader({
   userName: string;
   role: string;
   /** What to show in the profile menu: the role's own name. The menus are still built from `role` (the base role). */
-  roleLabel?: string;
-  canManageUsers: boolean;
-  canManageRoles?: boolean;
   canManageSettings?: boolean;
-  selfJiraUserId?: number | null;
   hiddenFeatures?: string[];
   /** Saved branding, when there is any: the application name and light logo. Absent = the built-in header. */
   brand?: { name: string | null; logoUrl: string | null };
@@ -337,7 +321,7 @@ export default function AppHeader({
 }) {
   const pathname = usePathname();
   const active = resolveActiveGroup(pathname);
-  const groups = navGroups ?? buildNav(role, canManageUsers, hiddenFeatures, { manageRoles: canManageRoles, manageSettings: canManageSettings, prismAccess: canAccessPrism, prismManage: canManagePrism });
+  const groups = navGroups ?? buildNav(role, hiddenFeatures, { manageSettings: canManageSettings, prismAccess: canAccessPrism, prismManage: canManagePrism });
 
   return (
     <header className="sticky top-0 z-30 bg-white border-b border-slate-200">
@@ -367,7 +351,7 @@ export default function AppHeader({
         <div className="ml-auto flex items-center gap-1 sm:gap-2 shrink-0">
           {showNotifications && <NotificationBell />}
           <MobileNav key={`m-${pathname}`} groups={groups} active={active} />
-          <ProfileMenu key={`p-${pathname}`} userName={userName} role={roleLabel ?? role} selfJiraUserId={selfJiraUserId} />
+          <ProfileMenu key={`p-${pathname}`} userName={userName} role={role} />
         </div>
       </div>
     </header>
