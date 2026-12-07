@@ -1,0 +1,73 @@
+openapi: 3.0.3
+info:
+  title: PRISM sample API
+  version: "1.0.0"
+  description: A small made-up API to try the OpenAPI viewer in GitHub Docs.
+servers:
+  - url: https://prism.example.com/api
+    description: Example server
+tags:
+  - name: pull-requests
+    description: Synchronised pull requests
+  - name: docs
+    description: GitHub Docs
+paths:
+  /pull-requests:
+    get:
+      tags: [pull-requests]
+      summary: List pull requests
+      parameters:
+        - name: state
+          in: query
+          description: Filter by state
+          schema: { type: string, enum: [open, closed, merged] }
+        - name: page
+          in: query
+          schema: { type: integer, format: int32 }
+      responses:
+        "200":
+          description: A page of pull requests
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/PullRequest" }
+        "401": { description: Not signed in }
+  /pull-requests/{id}:
+    get:
+      tags: [pull-requests]
+      summary: One pull request
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: integer } }
+      responses:
+        "200":
+          description: The pull request
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/PullRequest" }
+        "404": { description: Not found }
+  /docs/search:
+    get:
+      tags: [docs]
+      summary: Search documents
+      deprecated: true
+      parameters:
+        - { name: q, in: query, required: true, schema: { type: string } }
+      responses:
+        "200": { description: Matching documents }
+components:
+  schemas:
+    PullRequest:
+      type: object
+      description: A pull request as PRISM stores it
+      required: [id, title, state]
+      properties:
+        id: { type: integer }
+        title: { type: string, description: The title on GitHub }
+        state: { type: string, enum: [open, closed, merged] }
+        author: { $ref: "#/components/schemas/Person" }
+    Person:
+      type: object
+      properties:
+        login: { type: string }
+        avatarUrl: { type: string, format: uri }

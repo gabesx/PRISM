@@ -49,7 +49,7 @@ process.env.SETTINGS_ENCRYPTION_KEY = "a-long-enough-encryption-key";
 
 // ---- the fake GitHub ---------------------------------------------------------------------------------------------------------------------
 const REPOS: Record<string, { id: number; full: string; files: Record<string, string | { raw: string; symlink?: boolean }> }> = {
-  "1": { id: 1, full: "allofresh/web", files: { "README.md": "# Web\n![shot](docs/img/shot.png)\n![svg](docs/img/chart.svg)\n[guide](docs/guide.md)", "docs/guide.md": "# Guide\n", "docs/img/shot.png": "PNGDATA", "docs/img/chart.svg": "<svg onload=alert(1)/>", "src/main.ts": "export {}", "data/config.json": "{\"a\":1}", "docs/manual.pdf": "%PDF-1.4", "secrets.png": "SHOULD-NOT-LEAK", "link.md": { raw: "x", symlink: true } } },
+  "1": { id: 1, full: "allofresh/web", files: { "README.md": "# Web\n![shot](docs/img/shot.png)\n![svg](docs/img/chart.svg)\n[guide](docs/guide.md)", "docs/guide.md": "# Guide\n", "docs/broken.md": "[gone](nope.md) ![x](img/none.png) [ok](guide.md) [h](#nothing) [w](https://example.com/x)\n\n# Real\n[r](#real)", "docs/img/shot.png": "PNGDATA", "docs/img/chart.svg": "<svg onload=alert(1)/>", "src/main.ts": "export {}", "data/config.json": "{\"a\":1}", "docs/manual.pdf": "%PDF-1.4", "secrets.png": "SHOULD-NOT-LEAK", "link.md": { raw: "x", symlink: true } } },
   "2": { id: 2, full: "allofresh/payroll", files: { "README.md": "# Payroll (private)\n![x](a.png)", "a.png": "PAYROLLPNG" } },
   "9": { id: 9, full: "outsider/other", files: { "README.md": "# Other org" } },
 };
@@ -84,6 +84,7 @@ vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
   if (!m || !can.includes(m[1])) return j({ message: "Not Found" }, 404);
   const repo = REPOS[m[1]];
   if (!m[2]) return j(repoJson(repo));
+  if (m[2].startsWith("/commits")) return j(u.searchParams.get("path") === "docs/guide.md" ? [{ sha: "ABCDEF1234567", commit: { message: "Tidy the guide\n\nbody", author: { name: "Ayu", date: "2026-12-01T10:00:00Z" } }, author: { login: "ayu-dev" } }] : []);
   if (m[2] === "/branches") return j(["feature/x", "main", "dev"].map((name) => ({ name })));
   if (m[2].startsWith("/git/trees/")) return j({ truncated: false, tree: Object.entries(repo.files).map(([path, v]) => ({ path, type: "blob", mode: typeof v === "object" && v.symlink ? "120000" : "100644" })) });
   if (m[2].startsWith("/contents/")) {
@@ -106,6 +107,7 @@ const routes: Record<string, () => Promise<Handlers>> = {
   branches: () => import("./branches/route") as Promise<Handlers>,
   file: () => import("./file/route") as Promise<Handlers>,
   search: () => import("./search/route") as Promise<Handlers>,
+  linkcheck: () => import("./linkcheck/route") as Promise<Handlers>,
 };
 const route = (name: string) => routes[name]();
 const call = async (name: string, qs: Record<string, string> = {}) => {
@@ -231,7 +233,7 @@ describe("file types, enforced by the server", () => {
   it("the tree lists every entry (the page decides what is clickable) and marks only the supported kinds openable", async () => {
     const body = await (await call("tree", { repositoryId: "1" })).json();
     const open = (body.entries as { path: string; openable: boolean }[]).filter((e) => e.openable).map((e) => e.path).sort();
-    expect(open).toEqual(["README.md", "data/config.json", "docs/guide.md", "docs/img/chart.svg", "docs/img/shot.png", "docs/manual.pdf", "secrets.png"]);
+    expect(open).toEqual(["README.md", "data/config.json", "docs/broken.md", "docs/guide.md", "docs/img/chart.svg", "docs/img/shot.png", "docs/manual.pdf", "secrets.png"]);
   });
 });
 
@@ -288,6 +290,23 @@ describe("search", () => {
     log.length = 0;
     expect([401, 403, 404]).toContain((await call("search", { repositoryId: "1", q: "guide" })).status);
     expect(githubCalls()).toBe(0);
+  });
+});
+
+describe("link check", () => {
+  it("lists relative links, images and heading links that lead nowhere, and ignores web addresses", async () => {
+    as("alice");
+    const r = await call("linkcheck", { repositoryId: "1" });
+    expect(r.status).toBe(200);
+    const body = await r.json();
+    const broken = (body.issues as { doc: string; kind: string; target: string; reason: string }[]).filter((i) => i.doc === "docs/broken.md");
+    expect(broken.map((i) => [i.kind, i.target, i.reason])).toEqual([["link", "nope.md", "missing"], ["image", "img/none.png", "missing"], ["anchor", "#nothing", "no_heading"]]);
+    expect(body.issues.some((i: { doc: string }) => i.doc === "docs/guide.md")).toBe(false);
+    expect(body.total).toBeGreaterThan(2);
+  });
+  it("does not let a person check a repository they cannot read", async () => {
+    as("bob");
+    expect((await call("linkcheck", { repositoryId: "2" })).status).toBe(404);
   });
 });
 

@@ -179,3 +179,30 @@ describe("DocMarkdown SQL relationships", () => {
     expect(out).not.toContain("erDiagram");
   });
 });
+
+import OpenApiView from "./OpenApiView";
+import DocMeta from "./DocMeta";
+import { readOpenApi } from "@/lib/prism/docs/openapi";
+
+describe("OpenApiView and DocMeta", () => {
+  const spec = { openapi: "3.0.0", info: { title: "Pets <b>", version: "2" }, paths: { "/pets": { get: { tags: ["pets"], summary: "List", responses: { "200": { description: "ok" } } } } }, components: { schemas: { Pet: { type: "object", properties: { name: { type: "string" } }, required: ["name"] } } } };
+  it("draws endpoints grouped by tag and the schemas, with the file's text escaped", () => {
+    const view = readOpenApi(JSON.stringify(spec), "json")!;
+    const out = renderToStaticMarkup(<OpenApiView view={view} />);
+    expect(out).toContain("Pets &lt;b&gt;");
+    expect(out).not.toContain("<b>");
+    expect(out).toContain(">GET<");
+    expect(out).toContain("/pets");
+    expect(out).toContain(">pets<");
+    expect(out).toContain(">Pet<");
+    expect(out).toContain("<details");
+  });
+  it("shows who last changed a file, when, and links to the commit on GitHub", () => {
+    const out = renderToStaticMarkup(<DocMeta repo="allofresh/web" commit={{ sha: "abcdef1234567", message: "Tidy the guide", date: "2026-12-01T10:00:00Z", authorName: "Ayu", authorLogin: "ayu-dev" }} />);
+    expect(out).toContain("@ayu-dev");
+    expect(out).toContain("Tidy the guide");
+    expect(out).toContain('href="https://github.com/allofresh/web/commit/abcdef1234567"');
+    expect(out).toContain(">abcdef1<");
+    expect(renderToStaticMarkup(<DocMeta repo="a/b" commit={{ sha: "abcdef1", message: "", date: null, authorName: "Ayu", authorLogin: null }} />)).toContain("Ayu");
+  });
+});

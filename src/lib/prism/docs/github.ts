@@ -180,3 +180,23 @@ export async function searchMarkdown(token: string, fullName: string, term: stri
   }
   return out;
 }
+
+export type LastCommit = { sha: string; message: string; date: string | null; authorName: string | null; authorLogin: string | null };
+
+/** The newest commit that touched `path` on `branch`: who changed it last, and when. Null when GitHub knows of none. */
+export async function getLastCommit(token: string, repoId: string, path: string, branch: string, deps: Deps = {}): Promise<LastCommit | null> {
+  if (!GITHUB_ID.test(repoId)) throw new PrismGithubError("not_found", 404);
+  const res = await get(`/repositories/${repoId}/commits?per_page=1&sha=${encodeURIComponent(branch)}&path=${encodeURIComponent(path)}`, token, deps);
+  const body = (await res.json().catch(() => null)) as unknown;
+  const c = Array.isArray(body) ? (body[0] as { sha?: unknown; commit?: { message?: unknown; author?: { name?: unknown; date?: unknown } | null; committer?: { date?: unknown } | null }; author?: { login?: unknown } | null } | undefined) : undefined;
+  if (!c || typeof c.sha !== "string" || !/^[0-9a-f]{7,64}$/i.test(c.sha)) return null;
+  const date = typeof c.commit?.author?.date === "string" ? c.commit.author.date : typeof c.commit?.committer?.date === "string" ? c.commit.committer.date : null;
+  const login = typeof c.author?.login === "string" && /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?(?:\[bot\])?$/.test(c.author.login) ? c.author.login : null;
+  return {
+    sha: c.sha.toLowerCase(),
+    message: typeof c.commit?.message === "string" ? c.commit.message.split("\n")[0].slice(0, 200) : "",
+    date: date && Number.isFinite(Date.parse(date)) ? date : null,
+    authorName: typeof c.commit?.author?.name === "string" ? c.commit.author.name.slice(0, 100) : null,
+    authorLogin: login,
+  };
+}

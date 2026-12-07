@@ -5,16 +5,20 @@ import { prismPageUser } from "@/lib/prism/gate";
 import { connectionState } from "@/lib/prism/docs/connection";
 import { listUserRepositories } from "@/lib/prism/docs/github";
 import { buildTree, isOpenableIn, isTextKind, nearestVisibleDir, safeRepoPath, visibleEntries, type DocsTab, type TreeEntry } from "@/lib/prism/docs/paths";
-import { checkDocPath, docsScope, readDocument, readTree, withDocs, type DocsFailure } from "@/lib/prism/docs/service";
+import { checkDocPath, docsScope, readDocument, readLastCommit, readTree, withDocs, type DocsFailure } from "@/lib/prism/docs/service";
 import { GITHUB_WEB_URL, isGithubId } from "@/lib/prism/constants";
 import DocMarkdown, { docHref } from "./DocMarkdown";
 import { docsLinkingEnabled } from "@/lib/prism/flags";
 import DocsWorkspace from "./DocsWorkspace";
+import DocMeta from "./DocMeta";
+import OpenApiView from "./OpenApiView";
+import { readOpenApi } from "@/lib/prism/docs/openapi";
 import { CsvView, ImageView, JsonView, PdfView } from "./FileViewers";
 import FileTree from "./FileTree";
 import RepoPicker from "./RepoPicker";
 import BranchPicker from "./BranchPicker";
 import DocSearch from "./DocSearch";
+import LinkCheck from "./LinkCheck";
 import { mentionedPullRequests } from "@/lib/prism/docs/markdownPlugins";
 import { syncedPullRequests } from "@/lib/prism/docs/prLinks";
 import { isSafeRef } from "@/lib/prism/docs/github";
@@ -145,10 +149,12 @@ export default async function DocsView({ repoId, docSegments, searchParams }: Do
     return <Pad>{header}<Panel title={doc && doc.error === "unsupported" ? "This file type cannot be opened" : "Not found"}><p>{doc && doc.error === "unsupported" ? "GitHub Docs shows Markdown, JSON, YAML, CSV, SQL, pictures and PDFs." : "This document does not exist."}</p></Panel></Pad>;
   }
 
-  const [treeRes, docRes] = await Promise.all([
+  const [treeRes, docRes, lastRes] = await Promise.all([
     withDocs(user.id, "read", (c) => readTree(c, repoId, ref)),
     doc?.ok && isTextKind(doc.kind) ? withDocs(user.id, "read", (c) => readDocument(c, repoId, doc.path, ref)) : Promise.resolve(null),
+    doc?.ok ? withDocs(user.id, "read", (c) => readLastCommit(c, repoId, doc.path, ref)) : Promise.resolve(null),
   ]);
+  const lastCommit = lastRes?.ok ? lastRes.value : null; // a nicety: the page opens without it if GitHub cannot answer
   if (!treeRes.ok) return <Pad>{header}<FailurePanel f={treeRes.failure} contentsHint={!scope.contentsGranted} /></Pad>;
   const { repository, branch, tree } = treeRes.value;
   const refQuery = ref && ref !== repository.defaultBranch ? ref : null;
@@ -171,6 +177,7 @@ export default async function DocsView({ repoId, docSegments, searchParams }: Do
     return q.size ? `${base}?${q.toString()}` : base;
   };
 
+  const openApi = docRes?.ok && doc?.ok && (doc.kind === "json" || doc.kind === "yaml") ? readOpenApi(docRes.value.markdown, doc.kind) : null;
   const mdText = docRes?.ok && doc?.ok && (doc.kind === "markdown") ? docRes.value.markdown : "";
   const prs = await syncedPullRequests(repository.id, mentionedPullRequests(mdText));
   const openable = new Set(entries.filter((e) => e.openable).map((e) => e.path));
@@ -190,6 +197,7 @@ export default async function DocsView({ repoId, docSegments, searchParams }: Do
         <RepoPicker repositories={pickerRepos} selected={repository.id} />
         <BranchPicker repoId={repository.id} current={branch} defaultBranch={repository.defaultBranch} />
         <DocSearch repoId={repository.id} defaultBranch={repository.defaultBranch} branch={branch} />
+        <LinkCheck repoId={repository.id} refParam={refQuery} />
         <div role="tablist" aria-label="View" className="grid grid-cols-2 rounded-xl border border-slate-200/70 bg-slate-100 p-1">
           {(["docs", "files"] as const).map((t) => (
             <Link key={t} role="tab" aria-selected={tab === t} href={link({ tab: t, dir: nearestVisibleDir(entries, t, dir) })} className={`rounded-lg px-2 py-1.5 text-center text-xs font-medium focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 ${tab === t ? "bg-white text-slate-900 shadow-sm" : "text-slate-600 hover:text-slate-900"}`}>
@@ -216,6 +224,7 @@ export default async function DocsView({ repoId, docSegments, searchParams }: Do
         githubUrl={doc?.ok && docOk ? githubUrl(repository.fullName, branch, doc.path) : null}
         files={files}
       >
+        {doc?.ok && docOk && lastCommit && <DocMeta commit={lastCommit} repo={repository.fullName} />}
         {!doc ? (
           <Panel title={repository.fullName}><p>{tree.empty ? "This repository has no commits yet." : "Pick a Markdown document from the list to read it."}</p><p className="text-xs text-slate-500">Branch: {branch}</p></Panel>
         ) : !docOk ? (
@@ -225,7 +234,13 @@ export default async function DocsView({ repoId, docSegments, searchParams }: Do
         ) : doc.ok && !isTextKind(doc.kind) ? (
           doc.kind === "pdf" ? <PdfView src={fileSrc(repository.id, doc.path, refQuery)} name={doc.path.slice(doc.path.lastIndexOf("/") + 1)} /> : <ImageView src={fileSrc(repository.id, doc.path, refQuery)} name={doc.path.slice(doc.path.lastIndexOf("/") + 1)} />
         ) : docRes?.ok && doc.ok ? (
-          doc.kind === "json" ? <JsonView text={docRes.value.markdown} />
+          (doc.kind === "json" || doc.kind === "yaml") && openApi ? (
+            <div className="space-y-4">
+              <OpenApiView view={openApi} />
+              <details className="text-xs text-slate-500"><summary className="cursor-pointer">Show source</summary><div className="mt-2"><DocMarkdown key={`${repository.id}:${branch}:${doc.path}:src`} markdown={fenced(doc.kind, docRes.value.markdown)} ctx={{ repoId: repository.id, docPath: doc.path, openable, ref: refQuery }} /></div></details>
+            </div>
+          )
+          : doc.kind === "json" ? <JsonView text={docRes.value.markdown} />
           : doc.kind === "csv" ? <CsvView text={docRes.value.markdown} tab={doc.path.toLowerCase().endsWith(".tsv")} />
           : doc.kind === "yaml" || doc.kind === "sql" ? <DocMarkdown key={`${repository.id}:${branch}:${doc.path}`} markdown={fenced(doc.kind, docRes.value.markdown)} ctx={{ repoId: repository.id, docPath: doc.path, openable, ref: refQuery }} />
           : <DocMarkdown key={`${repository.id}:${branch}:${doc.path}`} markdown={docRes.value.markdown} ctx={{ repoId: repository.id, docPath: doc.path, openable, ref: refQuery, repoFullName: repository.fullName, prs }} />

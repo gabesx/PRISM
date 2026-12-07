@@ -119,3 +119,19 @@ describe("cleanSearchTerm", () => {
     for (const v of ["", "a", " a ", "x".repeat(101), null, 5, undefined]) expect(cleanSearchTerm(v), String(v)).toBeNull();
   });
 });
+
+import { getLastCommit } from "./github";
+describe("getLastCommit", () => {
+  const reply = (body: unknown) => async () => new Response(JSON.stringify(body), { status: 200, headers: { "content-type": "application/json" } });
+  it("asks for the newest commit of one path on one branch and reads who and when", async () => {
+    let url = "";
+    const c = await getLastCommit("t", "42", "docs/a b.md", "feat/x", { fetch: (async (u: string) => { url = u; return (await reply([{ sha: "ABCDEF1234", commit: { message: "Fix it\n\nlong", author: { name: "Ayu", date: "2026-12-01T10:00:00Z" } }, author: { login: "ayu-dev" } }])()); }) as never });
+    expect(url).toContain("/repositories/42/commits?per_page=1&sha=feat%2Fx&path=docs%2Fa%20b.md");
+    expect(c).toEqual({ sha: "abcdef1234", message: "Fix it", date: "2026-12-01T10:00:00Z", authorName: "Ayu", authorLogin: "ayu-dev" });
+  });
+  it("is null when GitHub knows of no commit, and drops a login that is not a plausible one", async () => {
+    expect(await getLastCommit("t", "42", "a.md", "main", { fetch: reply([]) as never })).toBeNull();
+    const c = await getLastCommit("t", "42", "a.md", "main", { fetch: reply([{ sha: "abcdef1", commit: { message: "m", author: { name: "N", date: "nonsense" } }, author: { login: "bad login!" } }]) as never });
+    expect(c).toMatchObject({ authorLogin: null, date: null, authorName: "N" });
+  });
+});
