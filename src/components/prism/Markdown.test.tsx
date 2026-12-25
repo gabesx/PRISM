@@ -20,7 +20,7 @@ function expectInert(out: string, input: string) {
   }
   expect(lower, `event handler attribute for ${what}`).not.toMatch(/<[a-z][^>]*\son[a-z]+\s*=/);
   expect(lower, `style attribute for ${what}`).not.toMatch(/<[a-z][^>]*\sstyle\s*=/);
-  expect(lower, `script URL for ${what}`).not.toMatch(/\s(href|src|action|formaction|srcdoc|xlink:href)\s*=\s*["']?\s*(javascript|vbscript|data)\s*:/);
+  expect(lower, `script URL for ${what}`).not.toMatch(/<[a-z][^>]*\s(href|src|action|formaction|srcdoc|xlink:href)\s*=\s*["']?\s*(javascript|vbscript|data)\s*:/);
   expect(lower, `srcdoc for ${what}`).not.toContain("srcdoc");
 }
 
@@ -66,11 +66,27 @@ describe("Markdown: hostile input stays inert", () => {
   for (const input of corpus) {
     it(`renders ${JSON.stringify(input).slice(0, 70)} inertly`, () => expectInert(html(input), input));
   }
-  it("does not interpret raw HTML: the tags are dropped and never become elements", () => {
+  it("does not interpret raw HTML: the tags are shown as text and never become elements", () => {
     const out = html("<b>bold?</b> and <script>alert(1)</script>");
     expect(out).not.toContain("<b>");
     expect(out).not.toContain("<script");
-    expect(out).toContain("bold?");
+    expect(out).toContain("&lt;b&gt;bold?&lt;/b&gt;");
+    expect(out).toContain("&lt;script&gt;");
+  });
+  it("shows a block of raw HTML as its source instead of dropping it without a word", () => {
+    const out = html('before\n\n<p align="center">Release <b>notes</b></p>\n\nafter');
+    expect(out).toContain("&lt;p align=&quot;center&quot;&gt;Release &lt;b&gt;notes&lt;/b&gt;&lt;/p&gt;");
+    expect(out).toContain("after");
+  });
+  it("leaves comments out, as GitHub does, but never what stands beside them", () => {
+    const out = html("<!-- describe your change -->\n\nDone <!-- x -->here\n\n<!-- a --><u>kept</u>");
+    expect(out).not.toMatch(/describe your change|&lt;!--/);
+    expect(out).toContain("Done here");
+    expect(out).toContain("&lt;u&gt;kept&lt;/u&gt;");
+  });
+  it("breaks the line at <br>, and only at a bare one", () => {
+    expect(html("a<br>b")).toMatch(/a<br\/?>\s*b/);
+    expect(html('a<br onclick="x">b')).toContain("&lt;br onclick");
   });
 });
 
@@ -105,6 +121,27 @@ describe("Markdown: images are never loaded", () => {
     const out = html("![x](javascript:alert(1)) ![y](data:image/png;base64,AAAA)");
     expect(out).not.toContain("<a ");
     expect(out).not.toContain("<img");
+  });
+});
+
+describe("Markdown: links that hold or point to something", () => {
+  it("never puts a link inside a link: a linked badge is one link with the picture's description", () => {
+    for (const md of ["[![build](https://img.example/b.svg)](https://ci.example/)", "[![build][i]][l]\n\n[i]: https://img.example/b.svg\n[l]: https://ci.example/"]) {
+      const out = html(md);
+      expect(out.match(/<a /g), md).toHaveLength(1);
+      expect(out).toContain('href="https://ci.example/"');
+      expect(out).toContain("Image: build (not loaded)</a>");
+    }
+  });
+  it("links a footnote to its text and back, with ids that differ between two comments on one page", () => {
+    const page = renderToStaticMarkup(<><Markdown>{"a[^1]\n\n[^1]: one"}</Markdown><Markdown>{"b[^1]\n\n[^1]: two"}</Markdown></>);
+    const ids = [...page.matchAll(/ id="([^"]+)"/g)].map((m) => m[1]);
+    const targets = [...page.matchAll(/href="#([^"]+)"/g)].map((m) => m[1]);
+    expect(targets).toHaveLength(4);
+    for (const t of targets) expect(ids.filter((i) => i === t), t).toHaveLength(1);
+  });
+  it("still refuses a link to a place on the page that the text made up", () => {
+    expect(html("[x](#main-content)")).not.toContain("<a ");
   });
 });
 

@@ -13,7 +13,7 @@ const { prisma } = await import("@/lib/db");
 const { invalidateSettingsSnapshot } = await import("@/lib/settings");
 const { mapPullRequest } = await import("../sync/mapper");
 const { upsertPullRequest, removePullRequest } = await import("../sync/store");
-const { createNote, deleteNote, editNote, loadNotes } = await import("./notes");
+const { createNote, deleteNote, editNote, loadNotes, setNoteResolved } = await import("./notes");
 const { listNotifications, markNotificationsRead } = await import("./notifications");
 
 const existing = (await prisma.prismInstallation.count()) + (await prisma.prismRepository.count());
@@ -144,6 +144,14 @@ describe("comments on a diff line", () => {
     expect(t.threads[0].location).toEqual({ path: "src/a.ts", line: 7, side: "R", commitSha: head });
     expect(t.threads[0].replies[0].location).toBeNull();
     expect(t.headSha).toBe(head);
+  });
+  it("keeps the commit the writer was looking at, even when the pull request has moved on since", async () => {
+    const seen = "ab".repeat(20);
+    const c = await createNote(writer, pr1, "on what I saw", null, { ...at, commitSha: seen });
+    if (!c.ok) throw new Error("setup");
+    const t = (await loadNotes(viewer, pr1))!;
+    expect(t.threads[0].location).toMatchObject({ commitSha: seen });
+    expect(t.headSha).not.toBe(seen);
   });
   it("a general comment has no location; two comments on the same line both stay", async () => {
     await createNote(writer, pr1, "general", null);
@@ -286,5 +294,37 @@ describe("audit, synchronisation and removal", () => {
     expect((await loadNotes(writer, pr1))!.threads.map((t) => t.body)).toEqual(["stays"]);
     await removePullRequest(A, 1);
     expect(await prisma.prismPrNote.count()).toBe(0);
+  });
+});
+
+describe("resolving a thread", () => {
+  const top = async () => {
+    const c = await createNote(writer, pr1, "question", null);
+    if (!c.ok) throw new Error("setup");
+    return c.id;
+  };
+  it("anyone who may comment can resolve and reopen; it keeps who did it first and is audited once, without text", async () => {
+    const id = await top();
+    expect((await loadNotes(writer, pr1))!.threads[0].resolved).toBeNull();
+    expect(await setNoteResolved(writer2, pr1, id, true)).toEqual({ ok: true, id });
+    expect(await setNoteResolved(writer, pr1, id, true)).toEqual({ ok: true, id });
+    expect((await loadNotes(writer, pr1))!.threads[0].resolved).toMatchObject({ by: "Writertwo" });
+    await setNoteResolved(writer, pr1, id, false);
+    expect((await loadNotes(writer, pr1))!.threads[0].resolved).toBeNull();
+    const audit = await prisma.auditLog.findMany({ where: { action: { in: ["prism.note_resolved", "prism.note_reopened"] } } });
+    expect(audit.map((a) => a.action).sort()).toEqual(["prism.note_reopened", "prism.note_resolved"]);
+    expect(JSON.stringify(audit, (_k, v) => (typeof v === "bigint" ? String(v) : v))).not.toContain("question");
+  });
+  it("is not found for a reply, a deleted comment nobody answered, another pull request, or one the person may not open", async () => {
+    const id = await top();
+    const reply = await createNote(writer2, pr1, "answer", id);
+    expect(await setNoteResolved(writer, pr1, reply.ok ? reply.id : 0, true)).toMatchObject({ reason: "not_found" });
+    expect(await setNoteResolved(writer, pr2, id, true)).toMatchObject({ reason: "not_found" });
+    const alone = await top();
+    await deleteNote(writer, pr1, alone);
+    expect(await setNoteResolved(writer, pr1, alone, true)).toMatchObject({ reason: "not_found" });
+    await prisma.prismRepository.update({ where: { id: A }, data: { status: "disabled" } });
+    expect(await setNoteResolved(writer, pr1, id, true)).toMatchObject({ reason: "not_found" });
+    expect(await prisma.prismPrNote.count({ where: { resolvedAt: { not: null } } })).toBe(0);
   });
 });

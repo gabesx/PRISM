@@ -59,7 +59,9 @@ describe("saving a connection", () => {
   it("reconnecting clears needs_reconnect", async () => {
     const a = await person("a");
     await saveConnection(a, { id: BigInt(1001), login: "alice" }, tokens("a1"));
-    await markNeedsReconnect(a);
+    expect(await markNeedsReconnect(a, "ghu_older")).toBe(false); // a token that has been replaced since: the connection stands
+    expect((await connectionState(a)).status).toBe("active");
+    expect(await markNeedsReconnect(a, "ghu_a1")).toBe(true);
     expect((await connectionState(a)).status).toBe("needs_reconnect");
     await saveConnection(a, { id: BigInt(1001), login: "alice" }, tokens("a3"));
     expect((await connectionState(a)).status).toBe("active");
@@ -118,7 +120,30 @@ describe("userToken", () => {
     const a = await person("a");
     await saveConnection(a, { id: BigInt(1), login: "a" }, { accessToken: "ghu_forever", refreshToken: null, accessExpiresAt: null, refreshExpiresAt: null });
     expect(await userToken(a, cfg, { now: () => NOW + 400 * 86400_000 })).toMatchObject({ token: "ghu_forever" });
-    expect(await userToken(a, cfg, { forceRefresh: true, now: () => NOW })).toEqual({ ok: false, reason: "needs_reconnect" });
+    expect(await userToken(a, cfg, { refused: "ghu_forever", now: () => NOW })).toEqual({ ok: false, reason: "needs_reconnect" });
+  });
+});
+
+describe("two writers", () => {
+  it("a refresh that lost to another process's refresh uses the newer token and does not disconnect the person", async () => {
+    const a = await person("a");
+    await saveConnection(a, { id: BigInt(1), login: "a" }, tokens("old", { accessExpiresAt: new Date(NOW - 1000) }));
+    const f = vi.fn(async () => {
+      await saveConnection(a, { id: BigInt(1), login: "a" }, tokens("other")); // the other process stores its pair while GitHub refuses our used refresh token
+      return ok({ error: "bad_refresh_token" });
+    });
+    expect(await userToken(a, cfg, { now: () => NOW, fetch: f as never })).toMatchObject({ ok: true, token: "ghu_other" });
+    expect((await connectionState(a)).status).toBe("active");
+  });
+  it("a refresh that finishes after the person disconnected does not bring the connection back", async () => {
+    const a = await person("a");
+    await saveConnection(a, { id: BigInt(1), login: "a" }, tokens("old", { accessExpiresAt: new Date(NOW - 1000) }));
+    const f = vi.fn(async () => {
+      await prisma.prismGithubConnection.deleteMany({ where: { userId: a } });
+      return ok({ access_token: "ghu_new", expires_in: 28800, refresh_token: "ghr_new", refresh_token_expires_in: 15811200 });
+    });
+    expect(await userToken(a, cfg, { now: () => NOW, fetch: f as never })).toEqual({ ok: false, reason: "not_connected" });
+    expect((await connectionState(a)).status).toBe("none");
   });
 });
 
@@ -127,12 +152,18 @@ describe("disconnecting", () => {
     const a = await person("a");
     await saveConnection(a, { id: BigInt(1), login: "a" }, tokens("a"));
     const f = vi.fn(async () => new Response(null, { status: 204 }));
-    expect(await deleteConnection(a, cfg, f as never)).toBe(true);
+    expect(await deleteConnection(a, cfg, f as never)).toEqual({ removed: true, revoked: true });
     expect((f.mock.calls[0] as unknown as [string, RequestInit])[1].method).toBe("DELETE");
     expect(JSON.parse(String((f.mock.calls[0] as unknown as [string, RequestInit])[1].body))).toEqual({ access_token: "ghu_a" });
     expect((await connectionState(a)).status).toBe("none");
-    expect(await deleteConnection(a, cfg, f as never)).toBe(false);
+    expect(await deleteConnection(a, cfg, f as never)).toEqual({ removed: false, revoked: false });
     expect(await saveConnection(a, { id: BigInt(1), login: "a" }, tokens("again"))).toMatchObject({ ok: true });
+  });
+  it("says so when GitHub did not confirm the revocation; the connection is gone here all the same", async () => {
+    const a = await person("a");
+    await saveConnection(a, { id: BigInt(1), login: "a" }, tokens("a"));
+    expect(await deleteConnection(a, cfg, (async () => new Response("{}", { status: 500 })) as never)).toEqual({ removed: true, revoked: false });
+    expect((await connectionState(a)).status).toBe("none");
   });
   it("deleting the PRISM account removes the connection with it", async () => {
     const a = await person("a");

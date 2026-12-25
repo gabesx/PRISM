@@ -2,6 +2,8 @@ import type { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/db";
 import { resolveGithubIdentity, type GithubIdentity } from "../identity";
 import { readableRepositories } from "../scope";
+import { EXECUTOR_NAME_SELECT, executorName } from "./executorName";
+import { buildWhere, personOnPeople, stateOf, type BuiltWhere } from "./listWhere";
 import { MAX_QUERY_LENGTH, parseQuery, type ParsedQuery, type SortKey } from "./search";
 
 // The pull request list: ONE function every list, count, facet and personal view goes through. Authorization is not a step that can be forgotten
@@ -12,6 +14,7 @@ import { MAX_QUERY_LENGTH, parseQuery, type ParsedQuery, type SortKey } from "./
 export type ListView = "all" | "authored" | "assigned" | "review-requests";
 const PER_PAGE_DEFAULT = 25;
 const PER_PAGE_MAX = 50;
+const TEAM_LIMIT = 25;
 const STALE_MS = 3 * 3_600_000;
 
 export type ListParams = { view: ListView; q: string; tab?: "open" | "closed"; page?: number; perPage?: number };
@@ -44,6 +47,8 @@ export type PrListItem = {
   mergedAt: string | null;
   headRef: string | null;
   baseRef: string | null;
+  /** changed since this person last opened it; false when they never did */
+  unseen: boolean;
 };
 
 export type Freshness = {
@@ -64,6 +69,8 @@ export type ListResult = {
   items: PrListItem[];
   /** Review Request only: open pull requests asking a TEAM for review. Membership of a team cannot be established with the approved permissions, so these are listed apart. */
   teamRequested: PrListItem[];
+  /** true when more than the listed ones ask a team */
+  teamRequestedMore: boolean;
   identity: GithubIdentity | null;
   /** the search the list was filtered with, after parsing: unsupported parts are reported and were ignored */
   query: ParsedQuery;
@@ -72,7 +79,7 @@ export type ListResult = {
   freshness: Freshness;
 };
 
-const ORDER: Record<SortKey, Prisma.PrismPullRequestOrderByWithRelationInput[]> = {
+export const ORDER: Record<SortKey, Prisma.PrismPullRequestOrderByWithRelationInput[]> = {
   "updated-desc": [{ updatedAtSrc: "desc" }, { id: "desc" }],
   "updated-asc": [{ updatedAtSrc: "asc" }, { id: "asc" }],
   "created-desc": [{ createdAtSrc: "desc" }, { id: "desc" }],
@@ -81,145 +88,89 @@ const ORDER: Record<SortKey, Prisma.PrismPullRequestOrderByWithRelationInput[]> 
   "comments-asc": [{ commentCount: { sort: "asc", nulls: "last" } }, { id: "asc" }],
 };
 
-const SELECT = {
+export const select = (userId: number) => ({
   id: true, repositoryId: true, number: true, title: true, state: true, isDraft: true, authorLogin: true, authorType: true, reviewState: true, reviewDecision: true,
   checkState: true, checkTotal: true, checkPartial: true, commentCount: true, createdAtSrc: true, updatedAtSrc: true, closedAt: true, mergedAt: true, headRef: true, baseRef: true,
   repository: { select: { fullName: true } },
   labels: { select: { name: true, color: true }, orderBy: { name: "asc" as const } },
   people: { select: { role: true, login: true }, orderBy: { login: "asc" as const } },
-  executor: { select: { person: { select: { name: true, user: { select: { name: true } } } } } },
-} satisfies Prisma.PrismPullRequestSelect;
+  executor: { select: { person: { select: EXECUTOR_NAME_SELECT } } },
+  seen: { where: { userId }, select: { seenUpdatedAtSrc: true } }, // this person's own mark, never anyone else's
+}) satisfies Prisma.PrismPullRequestSelect;
 
-type Row = Prisma.PrismPullRequestGetPayload<{ select: typeof SELECT }>;
+type Row = Prisma.PrismPullRequestGetPayload<{ select: ReturnType<typeof select> }>;
 
-function toItem(r: Row): PrListItem {
+export function toItem(r: Row): PrListItem {
   const who = (role: string) => r.people.filter((p) => p.role === role).map((p) => p.login);
   return {
     id: r.id, repositoryId: r.repositoryId, repository: r.repository.fullName, number: r.number, title: r.title, state: r.state as PrListItem["state"], isDraft: r.isDraft,
     authorLogin: r.authorLogin, authorType: r.authorType, reviewState: r.reviewState, reviewDecision: r.reviewDecision, checkState: r.checkState, checkTotal: r.checkTotal, checkPartial: r.checkPartial,
-    commentCount: r.commentCount, labels: r.labels, assignees: who("assignee"), executorName: r.executor ? (r.executor.person.user?.name ?? r.executor.person.name) : null, requestedReviewers: who("requested_reviewer"), requestedTeams: who("requested_team"),
+    commentCount: r.commentCount, labels: r.labels, assignees: who("assignee"), executorName: r.executor ? executorName(r.executor.person) : null, requestedReviewers: who("requested_reviewer"), requestedTeams: who("requested_team"),
     createdAt: r.createdAtSrc.toISOString(), updatedAt: r.updatedAtSrc.toISOString(), closedAt: r.closedAt?.toISOString() ?? null, mergedAt: r.mergedAt?.toISOString() ?? null, headRef: r.headRef, baseRef: r.baseRef,
+    unseen: r.seen.some((x) => r.updatedAtSrc > x.seenUpdatedAtSrc),
   };
 }
 
-/** A person token from the search (`octocat` or `@me`) as a condition on a login column and, for @me, the numeric GitHub id as well. */
-function personTokens(tokens: string[], me: GithubIdentity | null): { keys: string[]; ids: bigint[]; meUnresolved: boolean } {
-  const keys: string[] = [];
-  const ids: bigint[] = [];
-  let meUnresolved = false;
-  for (const t of tokens) {
-    if (t === "@me") {
-      if (me?.status === "linked") {
-        keys.push(me.loginKey);
-        if (me.githubUserId) ids.push(me.githubUserId);
-      } else meUnresolved = true;
-    } else keys.push(t.toLowerCase());
-  }
-  return { keys, ids, meUnresolved };
+type Reader = { id: number; email: string };
+export type Search = BuiltWhere & { query: ParsedQuery; identity: GithubIdentity | null; grants: { id: number; fullName: string }[]; repoIds: number[] };
+
+/** One search by one person as database conditions, limited to the repositories they may read. The list, its export and the figures of Insights all start here, so they cannot disagree. */
+export async function resolveSearch(user: Reader, view: ListView, q: string, known: { grants?: { id: number; fullName: string }[] } = {}): Promise<Search> {
+  const query = parseQuery(q);
+  const grants = known.grants ?? (await readableRepositories(user.id));
+  // Which of MY repositories do repo: and -repo: select? Only ever a subset of them.
+  const named = (list: string[], fullName: string) => list.includes(fullName.toLowerCase()) || list.includes(fullName.toLowerCase().split("/")[1]);
+  const repoIds = grants.filter((g) => (query.repos.length === 0 || named(query.repos, g.fullName)) && !named(query.not.repos, g.fullName)).map((g) => g.id);
+  const needsMe = view !== "all" || [query, query.not].some((t) => [t.authors, t.assignees, t.reviewRequested, t.reviewedBy].some((l) => l.includes("@me")));
+  const identity = needsMe ? await resolveGithubIdentity(user) : null;
+  const unseenIds = query.unseen ? await unseenPullRequests(user.id, repoIds) : [];
+  return { ...buildWhere({ query, view, identity, userId: user.id, repoIds, unseenIds }), query, identity, grants, repoIds };
 }
 
-const personOnPeople = (role: "assignee" | "requested_reviewer", p: { keys: string[]; ids: bigint[] }): Prisma.PrismPullRequestWhereInput => ({
-  people: { some: { role, OR: [...(p.keys.length ? [{ loginKey: { in: p.keys } }] : []), ...(p.ids.length ? [{ githubId: { in: p.ids } }] : [])] } },
-});
+const MAX_UNSEEN = 10_000;
+/** Prisma cannot compare columns of two tables, so the ids are read first. Only pull requests this person has opened can be here. */
+async function unseenPullRequests(userId: number, repoIds: number[]): Promise<number[]> {
+  if (repoIds.length === 0) return [];
+  const rows = await prisma.$queryRaw<{ id: number }[]>`
+    select p.id from prism_pr_seen s join prism_pull_requests p on p.id = s.pull_request_id
+    where s.user_id = ${userId} and p.repository_id = any(${repoIds}::int[]) and p.updated_at_src > s.seen_updated_at_src
+    order by p.updated_at_src desc limit ${MAX_UNSEEN}`;
+  return rows.map((r) => r.id);
+}
 
-/** Pull requests whose executor is this person: set explicitly, or (nobody set) the author when `authorIsMe` says the GitHub author is them. */
-const executedBy = (userId: number, authorIsMe: Prisma.PrismPullRequestWhereInput | null): Prisma.PrismPullRequestWhereInput => ({
-  OR: [{ executor: { is: { person: { userId } } } }, ...(authorIsMe ? [{ AND: [{ executor: { is: null } }, authorIsMe] }] : [])],
-});
-
-const stripWildcards = (s: string) => s.replace(/[%_\\]/g, " ").trim();
-
-export async function listPullRequests(user: { id: number; email: string }, params: ListParams): Promise<ListResult> {
+export async function listPullRequests(user: Reader, params: ListParams): Promise<ListResult> {
   const perPage = Math.min(Math.max(1, Math.trunc(params.perPage ?? PER_PAGE_DEFAULT)), PER_PAGE_MAX);
   const page = Math.max(1, Math.trunc(params.page ?? 1));
-  const query = parseQuery(params.q ?? "");
-  const grants = await readableRepositories(user.id);
-  const empty = (partial: Partial<ListResult>): ListResult => ({ view: params.view, hasAccess: grants.length > 0, tab: params.tab ?? "open", counts: { open: 0, closed: 0 }, total: 0, page, perPage, items: [], teamRequested: [], identity: null, query, queryText: (params.q ?? "").slice(0, MAX_QUERY_LENGTH), freshness: { state: "none", oldestSuccessAt: null, repositories: [] }, ...partial });
+  const { query, grants, identity, base, filters, mine, needsLink } = await resolveSearch(user, params.view, params.q ?? "");
+  const empty = (partial: Partial<ListResult>): ListResult => ({ view: params.view, hasAccess: grants.length > 0, tab: params.tab ?? "open", counts: { open: 0, closed: 0 }, total: 0, page, perPage, items: [], teamRequested: [], teamRequestedMore: false, identity: null, query, queryText: (params.q ?? "").slice(0, MAX_QUERY_LENGTH), freshness: { state: "none", oldestSuccessAt: null, repositories: [] }, ...partial });
   if (grants.length === 0) return empty({ hasAccess: false });
 
   const freshness = await freshnessFor(grants.map((g) => ({ id: g.id, fullName: g.fullName })));
-  // Which of MY repositories does the repo: filter select? Only ever a subset of them.
-  let repoIds = grants.map((g) => g.id);
-  if (query.repos.length) {
-    const wanted = new Set(query.repos);
-    repoIds = grants.filter((g) => wanted.has(g.fullName.toLowerCase()) || wanted.has(g.fullName.toLowerCase().split("/")[1])).map((g) => g.id);
-  }
-
-  const needsMe = params.view !== "all" || [query.authors, query.assignees, query.reviewRequested].some((l) => l.includes("@me"));
-  const identity = needsMe ? await resolveGithubIdentity(user) : null;
-  const authors = personTokens(query.authors, identity);
-  const assignees = personTokens(query.assignees, identity);
-  const requested = personTokens(query.reviewRequested, identity);
-  const mine = personTokens(["@me"], identity);
-  // A personal view or an @me filter without a verified GitHub identity must NOT quietly return "nothing": it returns an explanation.
-  // The Assigned view does not need a GitHub identity for explicit executor assignments, and `assignee:@me` also matches the executor mapping, so neither is cut short here.
-  if (identity?.status === "unlinked" && ((params.view !== "all" && params.view !== "assigned") || authors.meUnresolved || requested.meUnresolved)) return empty({ identity, freshness });
-
-  const and: Prisma.PrismPullRequestWhereInput[] = [];
-  const author = (p: { keys: string[]; ids: bigint[] }): Prisma.PrismPullRequestWhereInput => ({ OR: [...(p.keys.length ? [{ authorKey: { in: p.keys } }] : []), ...(p.ids.length ? [{ authorGithubId: { in: p.ids } }] : [])] });
-  if (params.view === "authored") and.push(author(mine));
-  // Assigned to me = I am the EXECUTOR: the person set on the pull request in the dashboard or, when nobody was set, the author when that GitHub account is me.
-  if (params.view === "assigned") and.push(executedBy(user.id, identity?.status === "linked" ? author(mine) : null));
-  if (params.view === "review-requests") and.push(personOnPeople("requested_reviewer", mine));
-  if (authors.keys.length || authors.ids.length) and.push(author(authors));
-  if (assignees.keys.length || assignees.ids.length || query.assignees.includes("@me")) {
-    // `assignee:` matches the GitHub assignee and the dashboard executor (by account name; `@me` also by my own account).
-    const names = query.assignees.filter((t) => t !== "@me");
-    const byExecutor: Prisma.PrismPullRequestWhereInput[] = [
-      ...(query.assignees.includes("@me") ? [{ executor: { is: { person: { userId: user.id } } } }] : []),
-      ...names.flatMap((n) => {
-        const eq = { equals: n, mode: "insensitive" as const };
-        return [{ executor: { is: { person: { OR: [{ name: eq }, { user: { name: eq } }] } } } }];
-      }),
-    ];
-    and.push({ OR: [...(assignees.keys.length || assignees.ids.length ? [personOnPeople("assignee", assignees)] : []), ...byExecutor] });
-  }
-  if (query.executors.length) {
-    // `done-by:` is the dashboard executor only: an account or free-text name (any case), `@me` (my own account), or `none` (nobody set).
-    and.push({
-      OR: query.executors.map((n): Prisma.PrismPullRequestWhereInput => {
-        if (n === "@me") return { executor: { is: { person: { userId: user.id } } } };
-        if (n === "none") return { executor: { is: null } };
-        const eq = { equals: n, mode: "insensitive" as const };
-        return { executor: { is: { person: { OR: [{ name: eq }, { user: { name: eq } }] } } } };
-      }),
-    });
-  }
-  if (requested.keys.length || requested.ids.length) and.push(personOnPeople("requested_reviewer", requested));
-  if (query.labels.length) and.push({ OR: query.labels.map((name) => ({ labels: { some: { name: { equals: name, mode: "insensitive" as const } } } })) });
-  if (query.review) and.push({ reviewState: query.review });
-  if (query.draft !== null) and.push({ isDraft: query.draft });
-  // A term made only of LIKE wildcards ("%", "_", "\\") means nothing literal: it matches nothing, rather than silently becoming "match everything".
-  if (query.text.some((t) => t.trim() !== "" && stripWildcards(t) === "")) and.push({ id: -1 });
-  for (const term of query.text.map(stripWildcards).filter(Boolean)) {
-    const n = /^#?(\d{1,9})$/.exec(term);
-    and.push({ OR: [{ title: { contains: term, mode: "insensitive" } }, ...(query.inTitleOnly ? [] : [{ authorLogin: { contains: term, mode: "insensitive" as const } }, { headRef: { contains: term, mode: "insensitive" as const } }]), ...(n ? [{ number: Number(n[1]) }] : [])] });
-  }
-  const base: Prisma.PrismPullRequestWhereInput = { repositoryId: { in: repoIds }, ...(and.length ? { AND: and } : {}) };
+  if (needsLink) return empty({ identity, freshness });
 
   const closedStates = ["closed", "merged"];
   const [openCount, closedCount] = await Promise.all([
     prisma.prismPullRequest.count({ where: { ...base, state: "open" } }),
     prisma.prismPullRequest.count({ where: { ...base, state: { in: closedStates } } }),
   ]);
-  // The tab shown: an explicit state in the search wins over the tab parameter.
-  const tab: "open" | "closed" = query.state ? (query.state === "open" ? "open" : "closed") : (params.tab ?? "open");
-  const stateWhere: Prisma.PrismPullRequestWhereInput = query.state === "merged" ? { state: "merged" } : query.state === "closed" ? { state: "closed" } : tab === "open" ? { state: "open" } : { state: { in: closedStates } };
-  const where = { ...base, ...stateWhere };
+  const { tab, where: inState } = stateOf(query, params.tab ?? "open");
+  const where = { ...base, ...inState };
   const [rows, total] = await Promise.all([
-    prisma.prismPullRequest.findMany({ where, select: SELECT, orderBy: ORDER[query.sort ?? "updated-desc"], skip: (page - 1) * perPage, take: perPage }),
+    prisma.prismPullRequest.findMany({ where, select: select(user.id), orderBy: ORDER[query.sort ?? "updated-desc"], skip: (page - 1) * perPage, take: perPage }),
     prisma.prismPullRequest.count({ where }),
   ]);
 
   let teamRequested: PrListItem[] = [];
-  if (params.view === "review-requests") {
+  let teamRequestedMore = false;
+  if (params.view === "review-requests" && (query.state === null || query.state === "open")) {
     const teams = await prisma.prismPullRequest.findMany({
-      where: { repositoryId: { in: repoIds }, state: "open", people: { some: { role: "requested_team" } }, NOT: { people: { some: { role: "requested_reviewer", OR: [{ loginKey: { in: mine.keys } }, ...(mine.ids.length ? [{ githubId: { in: mine.ids } }] : [])] } } } },
-      select: SELECT, orderBy: ORDER["updated-desc"], take: 25,
+      where: { ...filters, state: "open", people: { some: { role: "requested_team" } }, NOT: personOnPeople("requested_reviewer", mine) },
+      select: select(user.id), orderBy: ORDER[query.sort ?? "updated-desc"], take: TEAM_LIMIT + 1,
     });
-    teamRequested = teams.map(toItem);
+    teamRequested = teams.slice(0, TEAM_LIMIT).map(toItem);
+    teamRequestedMore = teams.length > TEAM_LIMIT;
   }
-  return { view: params.view, hasAccess: true, tab, counts: { open: openCount, closed: closedCount }, total, page, perPage, items: rows.map(toItem), teamRequested, identity, query, queryText: (params.q ?? "").slice(0, MAX_QUERY_LENGTH), freshness };
+  return { view: params.view, hasAccess: true, tab, counts: { open: openCount, closed: closedCount }, total, page, perPage, items: rows.map(toItem), teamRequested, teamRequestedMore, identity, query, queryText: (params.q ?? "").slice(0, MAX_QUERY_LENGTH), freshness };
 }
 
 async function freshnessFor(repos: { id: number; fullName: string }[]): Promise<Freshness> {
@@ -250,13 +201,24 @@ export async function listFacets(user: { id: number }): Promise<Facets> {
     prisma.prismPullRequest.groupBy({ by: ["authorLogin"], where: { repositoryId: { in: ids }, authorLogin: { not: null } }, _count: { _all: true }, orderBy: { _count: { authorLogin: "desc" } }, take: 100 }),
     prisma.prismPrLabel.groupBy({ by: ["name"], where: { pullRequest: { repositoryId: { in: ids } } }, _count: { _all: true }, _max: { color: true }, orderBy: { _count: { name: "desc" } }, take: 100 }),
     prisma.prismPrPerson.groupBy({ by: ["login"], where: { role: "assignee", pullRequest: { repositoryId: { in: ids } } }, _count: { _all: true }, orderBy: { _count: { login: "desc" } }, take: 100 }),
-    prisma.prismExecutorPerson.findMany({ select: { name: true, user: { select: { name: true } }, _count: { select: { executors: { where: { pullRequest: { repositoryId: { in: ids } } } } } } }, take: 1000 }),
+    prisma.prismExecutorPerson.findMany({ select: { ...EXECUTOR_NAME_SELECT, _count: { select: { executors: { where: { pullRequest: { repositoryId: { in: ids } } } } } } }, take: 1000 }),
   ]);
   return {
     repositories: grants.map((g) => ({ id: g.id, fullName: g.fullName })),
     authors: authors.map((a) => ({ login: a.authorLogin as string, count: a._count._all })),
     labels: labels.map((l) => ({ name: l.name, color: l._max.color, count: l._count._all })),
     assignees: assignees.map((a) => ({ login: a.login, count: a._count._all })),
-    executors: people.map((x) => ({ name: x.user?.name ?? x.name, count: x._count.executors })).sort((a, b) => a.name.localeCompare(b.name)),
+    executors: people.map((x) => ({ name: executorName(x), count: x._count.executors })).sort((a, b) => a.name.localeCompare(b.name)),
   };
+}
+
+/** How many open pull requests the Assigned and Review Request lists hold for this person, counted with the lists' own conditions. `reviewRequests` is null without a linked GitHub account: that list cannot be answered. */
+export async function countOpenForViews(user: Reader): Promise<{ assigned: number; reviewRequests: number | null }> {
+  const grants = await readableRepositories(user.id);
+  const count = async (view: ListView) => {
+    const { base, needsLink } = await resolveSearch(user, view, "", { grants });
+    return needsLink ? null : prisma.prismPullRequest.count({ where: { ...base, state: "open" } });
+  };
+  const [assigned, reviewRequests] = await Promise.all([count("assigned"), count("review-requests")]);
+  return { assigned: assigned ?? 0, reviewRequests };
 }

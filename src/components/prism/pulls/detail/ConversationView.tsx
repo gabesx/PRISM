@@ -2,7 +2,7 @@ import { Bot, CheckCircle2, FileCode, MessageSquare, XCircle } from "lucide-reac
 import type { Author, ReviewEvent, Thread, ThreadComment, TimelineEvent } from "@/lib/prism/pulls/conversation";
 import { filesHref } from "@/lib/prism/pulls/links";
 import Markdown from "../../Markdown";
-import { timeAgo } from "../format";
+import { timeAgo } from "@/lib/prism/time";
 
 // The conversation, in GitHub's order, read-only: there is no comment box, no reply, edit, delete, approve or resolve control here, because nothing in it can be
 // sent to GitHub. Comments that live only in this dashboard are a separate section (DashboardNotes).

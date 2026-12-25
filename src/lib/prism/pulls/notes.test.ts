@@ -16,11 +16,16 @@ describe("checkNoteBody", () => {
 
 describe("checkLocation", () => {
   it("accepts a file, a positive line and a side L or R", () => {
-    expect(checkLocation({ path: "src/a.ts", line: 12, side: "R" })).toEqual({ ok: true, location: { path: "src/a.ts", line: 12, side: "R" } });
+    expect(checkLocation({ path: "src/a.ts", line: 12, side: "R" })).toEqual({ ok: true, location: { path: "src/a.ts", line: 12, side: "R", commitSha: null } });
     expect(checkLocation({ path: "a b/ünï.ts", line: 1, side: "L", extra: "ignored" })).toMatchObject({ ok: true, location: { side: "L" } });
   });
   it("refuses anything else", () => {
     const bad: unknown[] = [null, undefined, "x", 5, [], {}, { path: "", line: 1, side: "R" }, { path: "a", line: 0, side: "R" }, { path: "a", line: -3, side: "R" }, { path: "a", line: 1.5, side: "R" }, { path: "a", line: "1", side: "R" }, { path: "a", line: 1, side: "X" }, { path: "a", line: 1, side: "RIGHT" }, { path: "a", line: 1 }, { path: 7, line: 1, side: "R" }, { path: "a\nb", line: 1, side: "R" }, { path: "a\u0000b", line: 1, side: "R" }, { path: "a".repeat(1025), line: 1, side: "R" }, { path: "a", line: 10_000_001, side: "R" }];
     for (const v of bad) expect(checkLocation(v), JSON.stringify(v)).toMatchObject({ ok: false });
+  });
+  it("keeps the commit the writer was looking at, and refuses one that is not a commit id", () => {
+    const sha = "a1".repeat(20);
+    expect(checkLocation({ path: "a", line: 1, side: "R", commitSha: sha })).toMatchObject({ ok: true, location: { commitSha: sha } });
+    for (const commitSha of ["", "abc", 7, "g".repeat(40), "a".repeat(65), {}]) expect(checkLocation({ path: "a", line: 1, side: "R", commitSha }), String(commitSha)).toMatchObject({ ok: false });
   });
 });

@@ -3,7 +3,7 @@ import { decodeJwt, decodeProtectedHeader, jwtVerify } from "jose";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { PrismAppCredentials } from "../config";
 import { PKCS1_PEM, PUBLIC_KEY } from "../testKeys";
-import { clearTokenCache, createAppJwt, installationToken } from "./app";
+import { clearTokenCache, createAppJwt, forgetInstallationToken, installationToken } from "./app";
 import { classifyFailure, PrismGithubError } from "./errors";
 
 const creds: PrismAppCredentials = { appId: "424242", privateKey: createPrivateKey(PKCS1_PEM) };
@@ -99,6 +99,18 @@ describe("installation token scopes", () => {
     await installationToken("1001", { creds, fetch: f as never, now: () => NOW }, "B");
     expect(bodies).toEqual([{ metadata: "read" }, { metadata: "read", pull_requests: "read", checks: "read", statuses: "read" }]);
     for (const b of bodies) for (const level of Object.values(b as Record<string, string>)) expect(level).toBe("read");
+  });
+  it("another App id never gets the previous App's token, and forgetting an installation drops it for every scope and App (and only that installation)", async () => {
+    let n = 0;
+    const f = (async () => ok(`t${++n}`, "2026-11-07T11:00:00Z")) as never;
+    const mint = (id: string, scope: "A" | "B", appId = "424242") => installationToken(id, { creds: { ...creds, appId }, fetch: f, now: () => NOW }, scope);
+    expect(await mint("1001", "B")).toBe("t1");
+    expect(await mint("1001", "B", "777")).toBe("t2");
+    expect(await mint("10010", "B")).toBe("t3");
+    forgetInstallationToken("1001");
+    expect(await mint("1001", "B")).toBe("t4");
+    expect(await mint("1001", "B", "777")).toBe("t5");
+    expect(await mint("10010", "B")).toBe("t3");
   });
   it("caches the two scopes separately (a Phase A token is never served where Phase B reads are needed)", async () => {
     let n = 0;

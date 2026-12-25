@@ -105,9 +105,47 @@ test.describe("keyboard", () => {
     await bell.focus();
     await page.keyboard.press("Enter");
     await expect(bell).toHaveAttribute("aria-expanded", "true");
-    await expect(page.getByRole("region", { name: "Notifications" })).toBeVisible();
+    const panel = page.getByRole("region", { name: "Notifications" });
+    await expect(panel).toBeFocused(); // the panel sits at the end of <body>: without this a keyboard user would tab through the whole page to reach it
+    await page.keyboard.press("Tab");
+    await expect(panel.getByRole("button", { name: "Mark all as read" })).toBeFocused();
     await page.keyboard.press("Escape");
     await expect(bell).toHaveAttribute("aria-expanded", "false");
+    await expect(bell).toBeFocused();
+  });
+  test("tabbing out of either end of the notifications panel closes it and returns to its button", async ({ page }) => {
+    await page.goto("/prism");
+    const bell = page.getByRole("button", { name: /^Notifications/ });
+    const panel = page.getByRole("region", { name: "Notifications" });
+    await bell.focus();
+    await page.keyboard.press("Enter");
+    await expect(panel).toBeFocused();
+    await page.keyboard.press("Shift+Tab");
+    await expect(panel).toBeHidden();
+    await expect(bell).toBeFocused();
+    await page.keyboard.press("Enter");
+    await panel.getByRole("link").last().focus();
+    await page.keyboard.press("Tab");
+    await expect(panel).toBeHidden();
+    await expect(bell).toBeFocused();
+  });
+});
+
+test.describe("layout and missing pages", () => {
+  test("on a phone, a short page does not stretch the sidebar", async ({ page }) => {
+    await page.setViewportSize({ width: 375, height: 900 });
+    await page.goto("/prism/pull-requests/999999999"); // the not-found page is short
+    await expect(page.getByRole("heading", { name: "Page not found" })).toBeVisible();
+    const spare = await page.locator("aside.app-sidebar").evaluate((a) => a.getBoundingClientRect().bottom - a.querySelector("nav")!.getBoundingClientRect().bottom);
+    expect(spare).toBeLessThan(40); // its own padding, no more
+  });
+  test("a pull request that does not exist is answered beside the sidebar, an unknown address without it", async ({ page }) => {
+    await page.goto("/prism/pull-requests/999999999");
+    await expect(page.getByRole("heading", { name: "Page not found" })).toBeVisible();
+    await expect(page.getByRole("navigation", { name: "PRISM" })).toBeVisible();
+    await page.goto("/no-such-page");
+    await expect(page.getByRole("heading", { name: "Page not found" })).toBeVisible();
+    await expect(page.getByRole("navigation", { name: "PRISM" })).toHaveCount(0);
   });
 });
 

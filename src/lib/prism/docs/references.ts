@@ -1,15 +1,13 @@
-import { unified } from "unified";
-import remarkParse from "remark-parse";
-import remarkGfm from "remark-gfm";
 import { visit } from "unist-util-visit";
+import { parseDocument } from "./parse";
 import { imageContentType, resolveTarget } from "./paths";
 
 // Which repository images does a document embed? The image endpoint serves a file only when it is one of these, so it can never be used to read
-// an arbitrary file of the repository. The same parser (remark + GFM) and the same resolver as the page, so the two always agree.
+// an arbitrary file of the repository. The same parser (parse.ts) and the same resolver as the page, so the two always agree.
 
 export function embeddedImagePaths(markdown: string, docPath: string): Set<string> {
   const out = new Set<string>();
-  const tree = unified().use(remarkParse).use(remarkGfm).parse(markdown);
+  const tree = parseDocument(markdown);
   visit(tree, (node) => {
     const n = node as { type: string; url?: string; identifier?: string };
     if (n.type !== "image" || typeof n.url !== "string") return;

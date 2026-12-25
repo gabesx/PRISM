@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { fetchIssueComments, fetchPullRequest, fetchPullRequestPage, fetchReviewComments, LIST_QUERY, ONE_QUERY, splitFullName } from "./pulls";
+import { fetchIssueComments, fetchPullRequest, fetchPullRequestCommits, fetchPullRequestPage, fetchReviewComments, LIST_QUERY, ONE_QUERY, splitFullName } from "./pulls";
 import { PrismReader } from "./reader";
 
 const noSleep = async () => undefined;
@@ -20,6 +20,8 @@ describe("the queries", () => {
       expect(q).toMatch(/^query /);
       expect(q).toContain("statusCheckRollup");
       expect(q).toContain("reviewRequests");
+      expect(q).toMatch(/\breviews\(last: 100\)/); // the newest decide the review state
+      expect(q).toMatch(/firstReviews: reviews\(first: 10\)/); // the oldest give the first response
       expect(q).not.toMatch(/\b(mutation|subscription)\b/i);
     }
     expect(LIST_QUERY).toContain("orderBy: { field: UPDATED_AT, direction: DESC }");
@@ -36,6 +38,10 @@ describe("fetchPullRequestPage", () => {
     expect(sent.variables).toMatchObject({ owner: "allofresh", name: "wms", after: "c0", states: ["OPEN"] });
     expect(sent.query).not.toContain("allofresh");
   });
+  it("a repository that could not be read this time is a passing failure, not a missing repository", async () => {
+    const f = async () => ok({ data: { repository: null }, errors: [{ type: "SERVICE_UNAVAILABLE", path: ["repository"] }] });
+    await expect(fetchPullRequestPage(reader(f), "allofresh/wms", { states: ["OPEN"] })).rejects.toMatchObject({ kind: "server" });
+  });
   it("says not_found when the repository is not visible to the installation, and refuses a bad name without a request", async () => {
     const f = vi.fn(async () => ok({ data: { repository: null } }));
     await expect(fetchPullRequestPage(reader(f), "allofresh/gone", { states: ["OPEN"] })).rejects.toMatchObject({ kind: "not_found" });
@@ -48,12 +54,35 @@ describe("fetchPullRequestPage", () => {
 describe("fetchPullRequest", () => {
   it("returns the node, or null for a number GitHub does not have", async () => {
     expect(await fetchPullRequest(reader(async () => ok({ data: { repository: { pullRequest: { number: 5 } } } })), "o/n", 5)).toMatchObject({ number: 5 });
-    expect(await fetchPullRequest(reader(async () => ok({ data: { repository: { pullRequest: null } } })), "o/n", 6)).toBeNull();
+    const gone = { data: { repository: { pullRequest: null } }, errors: [{ type: "NOT_FOUND", path: ["repository", "pullRequest"], message: "Could not resolve to a PullRequest" }] };
+    expect(await fetchPullRequest(reader(async () => ok(gone)), "o/n", 6)).toBeNull();
+  });
+  it("never reads a null as 'gone' unless GitHub says NOT_FOUND about the pull request itself (the caller deletes the local copy)", async () => {
+    const path = ["repository", "pullRequest"];
+    for (const errors of [undefined, [], [{ message: "Something went wrong" }], [{ type: "SERVICE_UNAVAILABLE", path }], [{ type: "FORBIDDEN", path }], [{ type: "NOT_FOUND", path: [...path, "author"] }], [{ type: "NOT_FOUND" }]]) {
+      await expect(fetchPullRequest(reader(async () => ok({ data: { repository: { pullRequest: null } }, errors })), "o/n", 6), JSON.stringify(errors)).rejects.toMatchObject({ kind: "server" });
+    }
+  });
+  it("still returns a pull request when only a field inside it failed (a team reviewer the App may not see)", async () => {
+    const f = async () => ok({ data: { repository: { pullRequest: { number: 5 } } }, errors: [{ type: "FORBIDDEN", path: ["repository", "pullRequest", "reviewRequests"] }] });
+    expect(await fetchPullRequest(reader(f), "o/n", 5)).toMatchObject({ number: 5 });
   });
   it("refuses a non-positive or non-integer number before any request", async () => {
     const f = vi.fn();
     for (const n of [0, -1, 1.5, Number.NaN]) await expect(fetchPullRequest(reader(f), "o/n", n)).rejects.toMatchObject({ kind: "rejected" });
     expect(f).not.toHaveBeenCalled();
+  });
+});
+
+describe("fetchPullRequestCommits", () => {
+  const commits = (total: number) => async (u: string) => {
+    const page = Number(new URL(u).searchParams.get("page"));
+    return ok(Array.from({ length: Math.max(0, Math.min(100, total - (page - 1) * 100)) }, (_, i) => ({ sha: `${page}-${i}` })));
+  };
+  it("is complete below GitHub's cap and says so when the 250 commits GitHub lists at most were reached", async () => {
+    expect(await fetchPullRequestCommits(reader(commits(120)), "o/n", 1)).toMatchObject({ complete: true, items: { length: 120 } });
+    expect(await fetchPullRequestCommits(reader(commits(249)), "o/n", 1)).toMatchObject({ complete: true });
+    expect(await fetchPullRequestCommits(reader(commits(250)), "o/n", 1)).toMatchObject({ complete: false, items: { length: 250 } });
   });
 });
 

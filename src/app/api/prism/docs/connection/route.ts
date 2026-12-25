@@ -20,7 +20,7 @@ export async function DELETE(req: NextRequest) {
   if (!gate.ok) return gate.response;
   if (!requestOriginAllowed(req.headers)) return json({ message: "Forbidden." }, 403);
   const cfg = await loadDocsAuthConfig();
-  const removed = await deleteConnection(gate.user.id, cfg.ok ? cfg.config : null);
+  const { removed, revoked } = await deleteConnection(gate.user.id, cfg.ok ? cfg.config : null);
   if (removed) await prisma.auditLog.create({ data: { userId: gate.user.id, action: "prism.github_docs_disconnected", details: "{}" } });
-  return json({ disconnected: removed });
+  return json({ disconnected: removed, revoked }); // revoked: false = GitHub did not confirm it; the person can still remove the access there
 }

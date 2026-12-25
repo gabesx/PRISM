@@ -39,6 +39,9 @@ export class GithubHttpError extends Error {
   }
 }
 
+/** One entry of a GraphQL `errors` list, as far as PRISM reads it. */
+export type GraphqlError = { type?: string; path?: (string | number)[] };
+
 export type GithubClientOptions = {
   creds: GithubCreds;
   fetch?: FetchLike;
@@ -121,14 +124,18 @@ export class GithubClient {
     return { json: (await res.json()) as T, headers: res.headers };
   }
 
-  /** POST a GraphQL query. A RATE_LIMITED error becomes a pause; other errors without data throw. */
-  async graphql<T = unknown>(query: string, variables: Record<string, unknown>): Promise<T> {
+  /**
+   * POST a GraphQL query. A RATE_LIMITED error becomes a pause; other errors without data throw. GitHub can also answer with data AND errors: the fields that
+   * failed are null. Those errors are added to `errors`, so a caller for whom a null means something can tell "does not exist" from "could not be read".
+   */
+  async graphql<T = unknown>(query: string, variables: Record<string, unknown>, errors?: GraphqlError[]): Promise<T> {
     const endpoint = `${new URL(this.o.creds.apiUrl).origin}/graphql`;
     const res = await this.send(endpoint, { method: "POST", headers: this.headers({ "Content-Type": "application/json" }), body: JSON.stringify({ query, variables }) });
     if (!res.ok) throw new GithubHttpError(res.status, `GitHub ${res.status} on graphql`);
-    const body = (await res.json()) as { data?: T; errors?: Array<{ type?: string; message?: string }> };
+    const body = (await res.json()) as { data?: T; errors?: Array<GraphqlError & { message?: string }> };
     if (body.errors?.some((e) => e.type === "RATE_LIMITED")) throw new RateLimitPause(Math.min(this.maxWaitMs * 2, 3_600_000));
     if (!body.data) throw new GithubHttpError(body.errors?.some((e) => e.type === "NOT_FOUND") ? 404 : 502, `GitHub graphql error: ${String(body.errors?.[0]?.message ?? "no data").slice(0, 120)}`);
+    if (errors && Array.isArray(body.errors)) errors.push(...body.errors);
     return body.data;
   }
 }

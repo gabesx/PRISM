@@ -71,3 +71,12 @@ describe("filterPeople", () => {
     expect(filterPeople(people, "zzz")).toEqual([]);
   });
 });
+
+describe("letters whose lower case is longer", () => {
+  it("still finds a mention after one, at the right place, and a name that has one", () => {
+    const t = "\u0130\u0130 hi @Ann ok";
+    expect(findMentions(t, people).map((s) => t.slice(s.start, s.end))).toEqual(["@Ann"]);
+    expect(markMentions("\u0130 @Ann", people)).toBe("\u0130 **@Ann**");
+    expect(ids("@\u0130rem!", [{ id: 9, name: "\u0130rem" }])).toEqual([9]);
+  });
+});

@@ -2,8 +2,10 @@
 
 import { useRouter } from "next/navigation";
 import { useState } from "react";
+import { requestJson } from "./api";
 import { SettingsCheckboxCard, SettingsSaveBar, SettingsSectionCard } from "@/components/prism/SettingsUi";
 import { SIDEBAR_ENTRIES } from "@/lib/prism/sidebar";
+import { useUnsaved } from "./settings/unsaved";
 
 // Settings > Sidebar: which entries the sidebar shows, for everyone. The Pull Request List is the home page and is always shown.
 // Hiding an entry only removes it from the sidebar; its page still opens by address.
@@ -14,22 +16,18 @@ export default function SidebarSettings({ hidden }: { hidden: string[] }) {
   const [saving, setSaving] = useState(false);
   const [result, setResult] = useState<{ ok: boolean; msg: string } | null>(null);
   const dirty = off.length !== saved.length || off.some((i) => !saved.includes(i));
+  useUnsaved(dirty);
 
   async function save() {
     setSaving(true);
     setResult(null);
-    try {
-      const res = await fetch("/api/prism/config", { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ sidebarHidden: off }) });
-      if (res.ok) {
-        setSaved(off);
-        setResult({ ok: true, msg: "Saved." });
-        router.refresh();
-      } else setResult({ ok: false, msg: ((await res.json().catch(() => ({}))) as { message?: string }).message ?? "Could not save." });
-    } catch {
-      setResult({ ok: false, msg: "Could not save. Check your connection and try again." });
-    } finally {
-      setSaving(false);
+    const r = await requestJson("/api/prism/config", { method: "PUT", body: { sidebarHidden: off }, fallback: "Could not save." });
+    setResult({ ok: r.ok, msg: r.ok ? "Saved." : r.message });
+    if (r.ok) {
+      setSaved(off);
+      router.refresh();
     }
+    setSaving(false);
   }
 
   return (

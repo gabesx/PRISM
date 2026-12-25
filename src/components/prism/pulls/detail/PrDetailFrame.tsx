@@ -3,7 +3,9 @@ import { ChevronLeft, ExternalLink, GitMerge, GitPullRequest, GitPullRequestClos
 import type { PrDetail } from "@/lib/prism/pulls/detail";
 import { VIEW_PATHS, VIEW_TITLES, viewForFrom } from "@/lib/prism/pulls/http";
 import { tabHref } from "@/lib/prism/pulls/links";
-import { stateLabel, timeAgo } from "../format";
+import { timeAgo } from "@/lib/prism/time";
+import { stateLabel } from "../format";
+import { RefreshButton, SeenMarker } from "./PageActions";
 
 // The frame of every pull request page: breadcrumb back to the view it was opened from, the header (title, number, state, who, branches), the tab bar.
 // `from` is reduced to one of four known values before it is used for anything; an unknown value is the plain list.
@@ -27,6 +29,7 @@ export default function PrDetailFrame({ pr, active, from, now, children }: { pr:
   const what = pr.state === "merged" ? `merged ${timeAgo(pr.mergedAt, now)}${pr.mergedBy ? ` by ${pr.mergedBy}` : ""}` : pr.state === "closed" ? `closed ${timeAgo(pr.closedAt, now)}` : `opened ${timeAgo(pr.createdAt, now)}`;
   return (
     <div className="space-y-4">
+      <SeenMarker pullRequestId={pr.id} updatedAt={pr.updatedAt} />
       <nav aria-label="Breadcrumb" className="text-sm text-slate-500">
         <ol className="flex flex-wrap items-center gap-1.5">
           <li>
@@ -89,7 +92,10 @@ export default function PrDetailFrame({ pr, active, from, now, children }: { pr:
         </ul>
       </nav>
       <div>{children}</div>
-      <p className="text-xs text-slate-500">Read-only copy of GitHub, refreshed {timeAgo(pr.syncedAt, now)}.</p>
+      <div className="flex flex-wrap items-center gap-3 text-xs text-slate-500">
+        <p>Read-only copy of GitHub, refreshed {timeAgo(pr.syncedAt, now)}.</p>
+        <RefreshButton pullRequestId={pr.id} syncedAt={pr.syncedAt} />
+      </div>
     </div>
   );
 }

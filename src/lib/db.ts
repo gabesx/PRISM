@@ -13,10 +13,10 @@ function createPrisma(connectionLimit: number): PrismaClient {
 
 /** Dev HMR keeps the first PrismaClient on globalThis. After `prisma generate`
  *  adds models, that singleton is missing the new delegates until a restart.
- *  Check the most recently added model — whichever it is at any given time —
- *  since that's the one most likely to be missing from a stale client. */
+ *  Check the most recently added model: change the name below with every
+ *  migration that adds one. db.test.ts fails if it is not in schema.prisma. */
 function clientMissingGeneratedModels(client: PrismaClient): boolean {
-  return typeof (client as { digestSendRun?: unknown }).digestSendRun === "undefined";
+  return typeof (client as { prismDocEntry?: unknown }).prismDocEntry === "undefined";
 }
 
 function reuse(key: keyof Clients): PrismaClient | undefined {

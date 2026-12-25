@@ -2,12 +2,19 @@
 
 import { useRouter } from "next/navigation";
 import { useState } from "react";
-import { SETTINGS_INPUT_CLASS, SettingsSectionCard } from "@/components/prism/SettingsUi";
+import { requestJson } from "./api";
+import { useUnsaved } from "./settings/unsaved";
+import { SETTINGS_BUTTON_CLASS, SETTINGS_INPUT_CLASS, SettingsSectionCard } from "@/components/prism/SettingsUi";
 
 type Account = { id: number; name: string; email: string };
 type Person = { id: number; name: string; userId: number | null; userName: string | null; inUse: number };
 
-const btn = "rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-sm text-slate-700 hover:bg-slate-50 disabled:opacity-50 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500";
+/** The accounts to offer for this person: the free ones and their own. Theirs is kept even when it is not in the list (inactive, or past the list's limit): without it the menu would claim "Not linked". */
+export function accountOptions(person: Person, accounts: Account[], taken: ReadonlySet<number | null>): { id: number; label: string }[] {
+  const options = accounts.filter((a) => a.id === person.userId || !taken.has(a.id)).map((a) => ({ id: a.id, label: `${a.name} (${a.email})` }));
+  if (person.userId !== null && !options.some((o) => o.id === person.userId)) options.unshift({ id: person.userId, label: `${person.userName ?? person.name} (not in the active accounts)` });
+  return options;
+}
 
 // Settings > Users: the "Done by" list on a pull request. Each entry is an account or free text; free text can be linked to an account later.
 export default function ExecutorUsersSettings({ people, accounts }: { people: Person[]; accounts: Account[] }) {
@@ -17,24 +24,16 @@ export default function ExecutorUsersSettings({ people, accounts }: { people: Pe
   const [name, setName] = useState("");
   const [accountId, setAccountId] = useState("");
   const [editing, setEditing] = useState<{ id: number; name: string } | null>(null);
+  useUnsaved(name.trim() !== "" || accountId !== "" || (editing !== null && editing.name !== people.find((p) => p.id === editing.id)?.name));
 
   async function call(url: string, method: string, body?: object, ok = "Saved.") {
     setBusy(true);
     setNotice(null);
-    try {
-      const res = await fetch(url, { method, headers: { "content-type": "application/json" }, body: body ? JSON.stringify(body) : undefined });
-      if (res.ok) {
-        setNotice({ ok: true, text: ok });
-        router.refresh();
-        return true;
-      }
-      setNotice({ ok: false, text: ((await res.json().catch(() => ({}))) as { message?: string }).message ?? "Could not save." });
-    } catch {
-      setNotice({ ok: false, text: "Could not save. Check your connection and try again." });
-    } finally {
-      setBusy(false);
-    }
-    return false;
+    const r = await requestJson(url, { method, body, fallback: "Could not save." });
+    setNotice({ ok: r.ok, text: r.ok ? ok : r.message });
+    if (r.ok) router.refresh();
+    setBusy(false);
+    return r.ok;
   }
 
   const taken = new Set(people.map((p) => p.userId));
@@ -57,7 +56,7 @@ export default function ExecutorUsersSettings({ people, accounts }: { people: Pe
               <span className="block text-slate-500">Add a name (free text)</span>
               <input className={SETTINGS_INPUT_CLASS} value={name} maxLength={120} onChange={(e) => setName(e.target.value)} placeholder="e.g. Qyaqya" />
             </label>
-            <button type="submit" className={btn} disabled={busy || !name.trim()}>Add</button>
+            <button type="submit" className={SETTINGS_BUTTON_CLASS} disabled={busy || !name.trim()}>Add</button>
           </form>
           <form
             className="flex items-end gap-2"
@@ -75,7 +74,7 @@ export default function ExecutorUsersSettings({ people, accounts }: { people: Pe
                 ))}
               </select>
             </label>
-            <button type="submit" className={btn} disabled={busy || !accountId}>Add</button>
+            <button type="submit" className={SETTINGS_BUTTON_CLASS} disabled={busy || !accountId}>Add</button>
           </form>
         </div>
 
@@ -89,15 +88,15 @@ export default function ExecutorUsersSettings({ people, accounts }: { people: Pe
               <caption className="sr-only">Executors</caption>
               <thead className="text-left text-slate-500">
                 <tr>
-                  <th className="py-1 pr-4 font-medium">Name</th>
-                  <th className="py-1 pr-4 font-medium">Linked account</th>
-                  <th className="py-1 pr-4 font-medium">Pull requests</th>
-                  <th className="py-1 font-medium"><span className="sr-only">Actions</span></th>
+                  <th scope="col" className="py-1 pr-4 font-medium">Name</th>
+                  <th scope="col" className="py-1 pr-4 font-medium">Linked account</th>
+                  <th scope="col" className="py-1 pr-4 font-medium">Pull requests</th>
+                  <th scope="col" className="py-1 font-medium"><span className="sr-only">Actions</span></th>
                 </tr>
               </thead>
               <tbody>
                 {people.map((p) => {
-                  const options = accounts.filter((a) => a.id === p.userId || !taken.has(a.id));
+                  const options = accountOptions(p, accounts, taken);
                   return (
                     <tr key={p.id} className="border-t border-slate-100 align-middle">
                       <td className="py-2 pr-4">
@@ -114,7 +113,7 @@ export default function ExecutorUsersSettings({ people, accounts }: { people: Pe
                         <select aria-label={`Linked account for ${p.userName ?? p.name}`} className={SETTINGS_INPUT_CLASS} disabled={busy} value={p.userId ?? ""} onChange={(e) => void call(`/api/prism/executors/${p.id}`, "PATCH", { userId: e.target.value === "" ? null : Number(e.target.value) }, e.target.value === "" ? "Unlinked." : "Linked.")}>
                           <option value="">Not linked</option>
                           {options.map((a) => (
-                            <option key={a.id} value={a.id}>{a.name} ({a.email})</option>
+                            <option key={a.id} value={a.id}>{a.label}</option>
                           ))}
                         </select>
                       </td>
@@ -122,13 +121,13 @@ export default function ExecutorUsersSettings({ people, accounts }: { people: Pe
                       <td className="py-2 text-right whitespace-nowrap">
                         {!p.userName && editing?.id === p.id ? (
                           <>
-                            <button type="button" className={btn} disabled={busy || !editing.name.trim()} onClick={async () => { if (await call(`/api/prism/executors/${p.id}`, "PATCH", { name: editing.name })) setEditing(null); }}>Save</button>{" "}
-                            <button type="button" className={btn} onClick={() => setEditing(null)}>Cancel</button>
+                            <button type="button" className={SETTINGS_BUTTON_CLASS} disabled={busy || !editing.name.trim()} onClick={async () => { if (await call(`/api/prism/executors/${p.id}`, "PATCH", { name: editing.name })) setEditing(null); }}>Save</button>{" "}
+                            <button type="button" className={SETTINGS_BUTTON_CLASS} onClick={() => setEditing(null)}>Cancel</button>
                           </>
                         ) : (
                           <>
-                            {!p.userName && <button type="button" className={btn} onClick={() => setEditing({ id: p.id, name: p.name })}>Rename</button>}{" "}
-                            <button type="button" className={btn} disabled={busy || p.inUse > 0} title={p.inUse > 0 ? "Reassign its pull requests first" : undefined} onClick={() => { if (window.confirm(`Remove ${p.userName ?? p.name} from the list?`)) void call(`/api/prism/executors/${p.id}`, "DELETE", undefined, "Removed."); }}>Remove</button>
+                            {!p.userName && <button type="button" className={SETTINGS_BUTTON_CLASS} onClick={() => setEditing({ id: p.id, name: p.name })}>Rename</button>}{" "}
+                            <button type="button" className={SETTINGS_BUTTON_CLASS} disabled={busy || p.inUse > 0} title={p.inUse > 0 ? "Reassign its pull requests first" : undefined} onClick={() => { if (window.confirm(`Remove ${p.userName ?? p.name} from the list?`)) void call(`/api/prism/executors/${p.id}`, "DELETE", undefined, "Removed."); }}>Remove</button>
                           </>
                         )}
                       </td>

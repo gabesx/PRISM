@@ -10,6 +10,11 @@ import { useRef, type KeyboardEvent, type ReactNode } from "react";
 /** Form-control classes (8px radius, indigo focus) shared by every Settings input, select and textarea. */
 export const SETTINGS_INPUT_CLASS =
   "w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 placeholder:text-slate-500 focus:border-indigo-500 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500/40 disabled:bg-slate-50 disabled:text-slate-500";
+/** The same control at its own width, beside other things on one line. */
+export const SETTINGS_INLINE_INPUT_CLASS = "rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-sm focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500";
+export const SETTINGS_BUTTON_CLASS =
+  "rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-sm text-slate-700 hover:bg-slate-50 disabled:opacity-50 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500";
+export const SETTINGS_CARD_CLASS = "rounded-xl bg-white p-5 shadow-sm";
 const SETTINGS_CHECKBOX_CLASS =
   "h-4 w-4 shrink-0 rounded border-slate-300 text-indigo-600 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indigo-600";
 const SETTINGS_HINT_CLASS = "text-xs leading-relaxed text-slate-500";

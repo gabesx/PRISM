@@ -12,7 +12,7 @@ const { default: FilesView } = await import("./FilesView");
 const NOW = Date.parse("2026-11-08T12:00:00Z");
 const P = "@@ -1,3 +1,3 @@\n keep\n-old\n+new\n tail";
 const file = (path: string, patch: string | null): ChangedFile => ({ path, anchor: fileAnchor(path), previousPath: null, status: "modified", additions: 1, deletions: 1, patch, patchDropped: false });
-const note = (id: number, path: string, line: number, side: "L" | "R", body = `note ${id}`): NoteThread => ({ id, parentId: null, mentions: [], location: { path, line, side, commitSha: "abc" }, author: { id: 1, name: "Rina" }, body, createdAt: "2026-11-08T10:00:00Z", editedAt: null, deleted: false, mine: false, replies: [] });
+const note = (id: number, path: string, line: number, side: "L" | "R", body = `note ${id}`): NoteThread => ({ id, parentId: null, mentions: [], location: { path, line, side, commitSha: "abc" }, author: { id: 1, name: "Rina" }, body, createdAt: "2026-11-08T10:00:00Z", editedAt: null, deleted: false, mine: false, resolved: null, replies: [] });
 const view = (threads: NoteThread[], canComment = true): NotesView => ({ canComment, threads, total: threads.length, headSha: "abc", people: [] });
 const render = (files: ChangedFile[], notes: NotesView | null | undefined, qs = "") => {
   const data: FilesData = { list: { files, complete: true }, threads: [], headSha: "abc", cached: false };
@@ -59,5 +59,12 @@ describe("Files changed: dashboard comments on a line", () => {
   it("escapes comment text: no raw HTML from a comment reaches the page", () => {
     const h = render([file("a.ts", P)], view([note(1, "a.ts", 2, "R", "<img src=x onerror=alert(1)>")]));
     expect(h.replace(/="[^"]*"/g, '=""')).not.toMatch(/<img/i);
+  });
+  it("lists a comment written on an earlier commit under its file with the warning, not on the line that has its number now", () => {
+    const old = note(1, "a.ts", 2, "R", "about the old code");
+    const h = render([file("a.ts", P)], view([{ ...old, location: { ...old.location!, commitSha: "0123456789" } }]));
+    expect(h).not.toContain("data-line-comments");
+    expect(h.replace(/<!-- -->/g, "")).toContain("written on an earlier commit (0123456)");
+    expect(h).toContain("about the old code");
   });
 });

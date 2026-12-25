@@ -11,11 +11,18 @@ import type { Facets } from "@/lib/prism/pulls/list";
 const field = "rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-sm text-slate-700 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500";
 
 const REVIEWS = [["approved", "Approved"], ["changes_requested", "Changes requested"], ["commented", "Commented"], ["none", "No review"]] as const;
+const CHECKS = [["failure", "Failed"], ["success", "Passed"], ["pending", "Running"], ["none", "No checks"]] as const;
 const SORTS = [["", "Newest updated"], ["created-desc", "Newest created"], ["created-asc", "Oldest created"], ["updated-asc", "Least recently updated"], ["comments-desc", "Most commented"], ["comments-asc", "Least commented"]] as const;
 
 export default function PrToolbar({ basePath, q, tab, facets }: { basePath: string; q: string; tab: "open" | "closed"; facets: Facets }) {
   const router = useRouter();
   const [text, setText] = useState(q);
+  // Back, Forward and the tab links change the applied search without remounting this box: show what is applied now.
+  const [applied, setApplied] = useState(q);
+  if (applied !== q) {
+    setApplied(q);
+    setText(q);
+  }
   const go = (next: string) => {
     const p = new URLSearchParams();
     if (next.trim()) p.set("q", next.trim());
@@ -23,7 +30,7 @@ export default function PrToolbar({ basePath, q, tab, facets }: { basePath: stri
     router.push(p.toString() ? `${basePath}?${p}` : basePath);
   };
   const pick = (key: string, value: string) => {
-    const next = withOperator(q, key, value || null);
+    const next = withOperator(text, key, value || null); // what is typed, not only what was submitted, so picking a filter never discards it
     setText(next);
     go(next);
   };
@@ -72,6 +79,7 @@ export default function PrToolbar({ basePath, q, tab, facets }: { basePath: stri
         {select("author", "Author", [["@me", "Me"], ...facets.authors.map((a) => [a.login.toLowerCase(), `${a.login} (${a.count})`] as const)])}
         {select("label", "Labels", facets.labels.map((l) => [l.name, `${l.name} (${l.count})`] as const))}
         {select("review", "Reviews", REVIEWS)}
+        {select("checks", "Checks", CHECKS)}
         {select("assignee", "Assignee", [["@me", "Me"], ...facets.assignees.map((a) => [a.login.toLowerCase(), `${a.login} (${a.count})`] as const)])}
         {select("done-by", "Done by", [["@me", "Me"], ["none", "Not set (the author)"], ...facets.executors.map((x) => [x.name, `${x.name} (${x.count})`] as const)])}
         {select("sort", "Sort", SORTS)}

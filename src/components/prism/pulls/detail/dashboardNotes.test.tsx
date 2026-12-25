@@ -6,7 +6,7 @@ vi.mock("next/navigation", () => ({ useRouter: () => ({ refresh: vi.fn() }) }));
 const { default: DashboardNotes } = await import("./DashboardNotes");
 
 const NOW = Date.parse("2026-11-08T12:00:00Z");
-const note = (id: number, over: Partial<NotesView["threads"][number]> = {}) => ({ id, parentId: null, mentions: [], location: null, author: { id: 1, name: "Rina" }, body: `note ${id}`, createdAt: "2026-11-08T10:00:00Z", editedAt: null, deleted: false, mine: false, replies: [], ...over });
+const note = (id: number, over: Partial<NotesView["threads"][number]> = {}) => ({ id, parentId: null, mentions: [], location: null, author: { id: 1, name: "Rina" }, body: `note ${id}`, createdAt: "2026-11-08T10:00:00Z", editedAt: null, deleted: false, mine: false, resolved: null, replies: [], ...over });
 const view = (over: Partial<NotesView> = {}): NotesView => ({ canComment: true, threads: [], total: 0, headSha: "abc1234567", people: [], ...over });
 const html = (v: NotesView) => renderToStaticMarkup(<DashboardNotes pullRequestId={133} notes={v} now={NOW} />);
 
@@ -56,4 +56,17 @@ describe("DashboardNotes", () => {
     expect(h).not.toContain("<script>alert");
     expect(h).toContain("<strong>bold</strong>");
   });
+});
+
+describe("resolved threads", () => {
+  const done = { at: "2026-11-08T11:00:00Z", by: "Oki" };
+  it("are folded with who resolved them, keep their comments and can be reopened", () => {
+    const h = html(view({ total: 2, threads: [note(1, { resolved: done }), note(2)] })).replaceAll("<!-- -->", "");
+    expect(h).toMatch(/<details[^>]*><summary[^>]*>.*Resolved<\/span> by Oki/);
+    expect(h).toContain("note 1");
+    expect(h).toContain("1 unresolved");
+    expect(h.match(/>Reopen thread</g)).toHaveLength(1);
+    expect(h.match(/>Resolve thread</g)).toHaveLength(1);
+  });
+  it("a reader without the right gets no button", () => expect(html(view({ canComment: false, total: 1, threads: [note(1, { resolved: done })] }))).not.toContain("Reopen thread"));
 });

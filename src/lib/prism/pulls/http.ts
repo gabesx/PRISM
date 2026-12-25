@@ -29,3 +29,14 @@ export const FROM_VALUES = { list: "all", authored: "authored", assigned: "assig
 export type FromValue = keyof typeof FROM_VALUES;
 export const fromForView = (v: ListView): FromValue => (v === "all" ? "list" : v === "authored" ? "authored" : v === "assigned" ? "assigned" : "review");
 export const viewForFrom = (f: string | null | undefined): ListView => (f && Object.prototype.hasOwnProperty.call(FROM_VALUES, f) ? FROM_VALUES[f as FromValue] : "all");
+export const isListView = (v: unknown): v is ListView => typeof v === "string" && Object.prototype.hasOwnProperty.call(VIEW_PATHS, v);
+
+/** The address of a list with a search, on its Open or Closed tab. */
+export function listHref(view: ListView, query: string, tab: "open" | "closed" = "open"): string {
+  const s = new URLSearchParams();
+  if (query) s.set("q", query);
+  if (tab === "closed") s.set("tab", "closed");
+  return s.size ? `${VIEW_PATHS[view]}?${s}` : VIEW_PATHS[view];
+}
+/** The most pull requests one CSV export holds. */
+export const MAX_EXPORT_ROWS = 5000;

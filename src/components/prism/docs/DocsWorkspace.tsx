@@ -1,6 +1,7 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { recall, remember, useKept } from "./readerMemory";
 import { ExternalLink, Link2, Check, Maximize2, Minimize2, Minus, PanelLeft, PanelRight, Plus, RotateCcw } from "lucide-react";
 
 // The reading workspace: a file browser (left), the document (centre) and "On this page" (right). The left and right panes can be hidden, the
@@ -58,16 +59,21 @@ export type DocsWorkspaceProps = {
   hasDoc: boolean;
   /** The open file on github.com, or null. */
   githubUrl?: string | null;
+  /** Names the open document (repository, branch, path), to come back to where it was scrolled to. */
+  docKey?: string | null;
+  /** More controls for the open document. */
+  actions?: ReactNode;
   children: ReactNode;
 };
 
 const iconBtn = "inline-flex items-center gap-1.5 rounded-md px-2 py-1 text-xs font-medium transition focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500";
 
-export default function DocsWorkspace({ files, account, crumbs, hasDoc, githubUrl = null, children }: DocsWorkspaceProps) {
-  const [left, setLeft] = useState(true);
-  const [right, setRight] = useState(true);
-  const [wide, setWide] = useState(false);
-  const [zoom, setZoom] = useState(100);
+export default function DocsWorkspace({ files, account, crumbs, hasDoc, githubUrl = null, docKey = null, actions, children }: DocsWorkspaceProps) {
+  // Kept from document to document, like the scroll position of each document.
+  const [left, setLeft] = useKept("pane:files", true);
+  const [right, setRight] = useKept("pane:outline", true);
+  const [wide, setWide] = useKept("wide", false);
+  const [zoom, setZoom] = useKept("zoom", 100);
   const [copied, setCopied] = useState(false);
   const [outline, setOutline] = useState<Heading[]>([]);
   const [active, setActive] = useState<string | null>(null);
@@ -82,14 +88,33 @@ export default function DocsWorkspace({ files, account, crumbs, hasDoc, githubUr
     setActive(hs[0]?.id ?? null);
   }, [children]);
 
+  // Back at a document read before: where it was left, unless the address names a heading.
+  useLayoutEffect(() => {
+    const at = docKey ? recall<number>(`scroll:${docKey}`) : undefined;
+    if (pane.current && at !== undefined && !window.location.hash) pane.current.scrollTop = at;
+  }, [docKey]);
+
+  // A place named in HTML (<a name="x">) has a prefixed id (htmlSubset.ts), which the browser does not find for "#x".
+  useEffect(() => {
+    const jump = () => {
+      let id = window.location.hash.slice(1);
+      try { id = decodeURIComponent(id); } catch { /* as it is */ }
+      if (id && !document.getElementById(id)) document.getElementById(`user-content-${id}`)?.scrollIntoView();
+    };
+    jump();
+    window.addEventListener("hashchange", jump);
+    return () => window.removeEventListener("hashchange", jump);
+  }, [docKey]);
+
   const spy = useCallback(() => {
     const p = pane.current;
     if (!p) return;
+    if (docKey) remember(`scroll:${docKey}`, p.scrollTop);
     const top = p.getBoundingClientRect().top;
     let cur: string | null = null;
     for (const h of body.current?.querySelectorAll("h1[id], h2[id], h3[id]") ?? []) { if (h.getBoundingClientRect().top - top <= 96) cur = h.id; else break; }
     if (cur) setActive(cur);
-  }, []);
+  }, [docKey]);
 
   const go = (id: string) => {
     const el = document.getElementById(id);
@@ -118,8 +143,8 @@ export default function DocsWorkspace({ files, account, crumbs, hasDoc, githubUr
         </div>
         <div className="flex items-center gap-2">
           <div role="group" aria-label="Panes" className="flex items-center gap-1 rounded-lg border border-slate-200/80 bg-slate-100/80 p-1">
-            <button type="button" onClick={() => setLeft((v) => !v)} aria-pressed={left} className={`${iconBtn} ${left ? "bg-white text-slate-900 shadow-sm" : "text-slate-500 hover:text-slate-900"}`}><PanelLeft size={15} aria-hidden="true" /><span className="hidden md:inline">Files</span></button>
-            <button type="button" onClick={() => setRight((v) => !v)} aria-pressed={right} className={`${iconBtn} ${right ? "bg-white text-slate-900 shadow-sm" : "text-slate-500 hover:text-slate-900"}`}><PanelRight size={15} aria-hidden="true" /><span className="hidden md:inline">Outline</span></button>
+            <button type="button" onClick={() => setLeft(!left)} aria-pressed={left} className={`${iconBtn} ${left ? "bg-white text-slate-900 shadow-sm" : "text-slate-500 hover:text-slate-900"}`}><PanelLeft size={15} aria-hidden="true" /><span className="hidden md:inline">Files</span></button>
+            <button type="button" onClick={() => setRight(!right)} aria-pressed={right} className={`${iconBtn} ${right ? "bg-white text-slate-900 shadow-sm" : "text-slate-500 hover:text-slate-900"}`}><PanelRight size={15} aria-hidden="true" /><span className="hidden md:inline">Outline</span></button>
           </div>
           {account}
         </div>
@@ -148,6 +173,7 @@ export default function DocsWorkspace({ files, account, crumbs, hasDoc, githubUr
             </nav>
             {hasDoc && (
               <div className="flex shrink-0 items-center gap-2">
+                {actions}
                 <button type="button" onClick={copy} className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-medium focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 ${copied ? "border-emerald-200 bg-emerald-50 text-emerald-700" : "border-slate-200 bg-slate-50 text-slate-600 hover:bg-slate-100 hover:text-slate-900"}`}>
                   {copied ? <Check size={14} aria-hidden="true" /> : <Link2 size={14} aria-hidden="true" />}
                   <span className="hidden sm:inline">{copied ? "Copied" : "Copy deep link"}</span>
@@ -158,12 +184,12 @@ export default function DocsWorkspace({ files, account, crumbs, hasDoc, githubUr
                   </a>
                 )}
                 <div role="group" aria-label="Zoom" className="inline-flex items-center overflow-hidden rounded-lg border border-slate-200 bg-white">
-                  <button type="button" onClick={() => setZoom((z) => Math.max(MIN, z - STEP))} disabled={zoom <= MIN} aria-label="Zoom out" title="Zoom out" className="px-2 py-1.5 text-slate-600 hover:bg-slate-50 disabled:opacity-40 focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-indigo-500"><Minus size={14} aria-hidden="true" /></button>
+                  <button type="button" onClick={() => setZoom(Math.max(MIN, zoom - STEP))} disabled={zoom <= MIN} aria-label="Zoom out" title="Zoom out" className="px-2 py-1.5 text-slate-600 hover:bg-slate-50 disabled:opacity-40 focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-indigo-500"><Minus size={14} aria-hidden="true" /></button>
                   <output aria-live="polite" aria-label="Zoom level" className="min-w-[3.5rem] border-x border-slate-200 bg-slate-50/70 px-2 py-1 text-center font-mono text-[0.6875rem] font-medium text-slate-700">{zoom}%</output>
-                  <button type="button" onClick={() => setZoom((z) => Math.min(MAX, z + STEP))} disabled={zoom >= MAX} aria-label="Zoom in" title="Zoom in" className="px-2 py-1.5 text-slate-600 hover:bg-slate-50 disabled:opacity-40 focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-indigo-500"><Plus size={14} aria-hidden="true" /></button>
+                  <button type="button" onClick={() => setZoom(Math.min(MAX, zoom + STEP))} disabled={zoom >= MAX} aria-label="Zoom in" title="Zoom in" className="px-2 py-1.5 text-slate-600 hover:bg-slate-50 disabled:opacity-40 focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-indigo-500"><Plus size={14} aria-hidden="true" /></button>
                   <button type="button" onClick={() => setZoom(100)} disabled={zoom === 100} title="Reset zoom" className="inline-flex items-center gap-1 border-l border-slate-200 px-2.5 py-1.5 text-[0.6875rem] font-medium text-slate-600 hover:bg-slate-50 disabled:opacity-40 focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-indigo-500"><RotateCcw size={12} aria-hidden="true" />Reset</button>
                 </div>
-                <button type="button" onClick={() => setWide((v) => !v)} aria-pressed={wide} aria-label={wide ? "Collapse to centred width" : "Expand to full width"} title={wide ? "Collapse to centred width" : "Expand to full width"} className={`inline-flex items-center rounded-lg border p-1.5 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 ${wide ? "border-indigo-200 bg-indigo-50 text-indigo-700" : "border-slate-200 bg-white text-slate-600 hover:bg-slate-50"}`}>
+                <button type="button" onClick={() => setWide(!wide)} aria-pressed={wide} aria-label={wide ? "Collapse to centred width" : "Expand to full width"} title={wide ? "Collapse to centred width" : "Expand to full width"} className={`inline-flex items-center rounded-lg border p-1.5 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 ${wide ? "border-indigo-200 bg-indigo-50 text-indigo-700" : "border-slate-200 bg-white text-slate-600 hover:bg-slate-50"}`}>
                   {wide ? <Minimize2 size={16} aria-hidden="true" /> : <Maximize2 size={16} aria-hidden="true" />}
                 </button>
               </div>

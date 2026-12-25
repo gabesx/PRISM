@@ -12,6 +12,7 @@ import { mentionedPeople, type Person } from "./mentions";
 //   * read     anyone who may open the pull request (an active grant on its repository),
 //   * write    the capability prism_comment AND a `commenter` grant on that repository,
 //   * edit     the author of the note, while they can still write,
+//   * resolve  anyone who may write (and reopen): it closes a conversation, it is not a claim on someone's text,
 //   * delete   the author of the note (soft: the row stays so replies keep their place, the text is erased).
 // A pull request the actor may not open is "not_found", exactly like one that does not exist.
 
@@ -35,18 +36,20 @@ export type NoteView = {
   deleted: boolean;
   mine: boolean;
 };
-export type NoteThread = NoteView & { replies: NoteView[] };
+/** `resolved` is null while the thread is open; `by` is null when that account is gone. */
+export type NoteThread = NoteView & { resolved: { at: string; by: string | null } | null; replies: NoteView[] };
 export type NotesView = { canComment: boolean; threads: NoteThread[]; total: number; headSha: string | null; /** who can be @mentioned here (empty for a reader) */ people: Person[] };
 
-/** A location from a request: a file path, a positive line and a side. Returns the clean value or a message. */
-export function checkLocation(raw: unknown): { ok: true; location: { path: string; line: number; side: "L" | "R" } } | { ok: false; message: string } {
+/** A location from a request: a file path, a positive line, a side and, when the writer's page knew it, the head commit it showed. Returns the clean value or a message. */
+export function checkLocation(raw: unknown): { ok: true; location: NoteLocation } | { ok: false; message: string } {
   const bad = { ok: false, message: "That line is not valid." } as const;
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return bad;
-  const { path, line, side } = raw as Record<string, unknown>;
+  const { path, line, side, commitSha = null } = raw as Record<string, unknown>;
   if (typeof path !== "string" || path === "" || path.length > 1024 || /[\u0000-\u001f\u007f]/.test(path)) return bad;
   if (typeof line !== "number" || !Number.isInteger(line) || line < 1 || line > 10_000_000) return bad;
   if (side !== "L" && side !== "R") return bad;
-  return { ok: true, location: { path, line, side } };
+  if (commitSha !== null && (typeof commitSha !== "string" || !/^[0-9a-f]{40,64}$/i.test(commitSha))) return bad;
+  return { ok: true, location: { path, line, side, commitSha } };
 }
 
 type Actor = Pick<User, "id" | "role">;
@@ -82,7 +85,7 @@ export async function loadNotes(actor: Actor, id: number): Promise<NotesView | n
     where: { pullRequestId: id },
     orderBy: [{ createdAt: "asc" }, { id: "asc" }],
     take: 2000,
-    select: { id: true, parentId: true, mentions: { select: { user: { select: { id: true, name: true } } } }, path: true, line: true, side: true, commitSha: true, body: true, createdAt: true, editedAt: true, deletedAt: true, author: { select: { id: true, name: true } } },
+    select: { id: true, parentId: true, mentions: { select: { user: { select: { id: true, name: true } } } }, path: true, line: true, side: true, commitSha: true, body: true, createdAt: true, editedAt: true, deletedAt: true, resolvedAt: true, resolvedBy: { select: { name: true } }, author: { select: { id: true, name: true } } },
   });
   const view = (r: (typeof rows)[number]): NoteView => ({
     id: r.id,
@@ -97,7 +100,7 @@ export async function loadNotes(actor: Actor, id: number): Promise<NotesView | n
     mine: r.author?.id === actor.id,
   });
   const top = rows.filter((r) => r.parentId === null);
-  const threads = top.map((t) => ({ ...view(t), replies: rows.filter((r) => r.parentId === t.id).map(view) }));
+  const threads = top.map((t) => ({ ...view(t), resolved: t.resolvedAt ? { at: t.resolvedAt.toISOString(), by: t.resolvedBy?.name ?? null } : null, replies: rows.filter((r) => r.parentId === t.id).map(view) }));
   // A deleted note with no replies has nothing left to show: leave it out rather than a bare tombstone.
   const kept = threads.filter((t) => !t.deleted || t.replies.length > 0);
   const people = a.canComment ? (await mentionable(a.pr.repository.id)).filter((p) => p.id !== actor.id) : [];
@@ -113,7 +116,8 @@ const forbidden: NoteResult = { ok: false, reason: "forbidden", message: "You ca
 
 /**
  * Add a comment, or a reply when `parentId` is given (a reply goes under a top-level comment that still exists, never under another reply). A top-level
- * comment may carry a `location` (a line in the diff); a reply never does, it follows its parent.
+ * comment may carry a `location` (a line in the diff); a reply never does, it follows its parent. The commit kept with a line is the one the writer was looking
+ * at, not the head at the moment of saving: a push in between would otherwise make the comment look as if it were written on the new code.
  */
 export async function createNote(actor: Actor, id: number, rawBody: unknown, parentId: number | null, rawLocation: unknown = null): Promise<NoteResult> {
   const a = await access(actor, id);
@@ -121,7 +125,7 @@ export async function createNote(actor: Actor, id: number, rawBody: unknown, par
   if (!a.canComment) return forbidden;
   const checked = checkNoteBody(rawBody);
   if (!checked.ok) return { ok: false, reason: "invalid", message: checked.message };
-  let where: { path: string; line: number; side: "L" | "R" } | null = null;
+  let where: NoteLocation | null = null;
   if (rawLocation !== null && rawLocation !== undefined) {
     if (parentId !== null) return { ok: false, reason: "invalid", message: "A reply goes where its comment is: it has no line of its own." };
     const loc = checkLocation(rawLocation);
@@ -137,7 +141,7 @@ export async function createNote(actor: Actor, id: number, rawBody: unknown, par
   // Who is @mentioned: found here, in the saved text, among people who can open this pull request (never from the request, never the author themselves).
   const mentioned = mentionedPeople(checked.body, (await mentionable(a.pr.repository.id)).filter((p) => p.id !== actor.id));
   const note = await prisma.$transaction(async (tx) => {
-    const n = await tx.prismPrNote.create({ data: { pullRequestId: id, parentId, authorId: actor.id, body: checked.body, ...(where ? { path: where.path, line: where.line, side: where.side, commitSha: a.pr.headSha } : {}) }, select: { id: true } });
+    const n = await tx.prismPrNote.create({ data: { pullRequestId: id, parentId, authorId: actor.id, body: checked.body, ...(where ? { path: where.path, line: where.line, side: where.side, commitSha: where.commitSha ?? a.pr.headSha } : {}) }, select: { id: true } });
     if (mentioned.length > 0) await tx.prismPrNoteMention.createMany({ data: mentioned.map((p) => ({ noteId: n.id, userId: p.id })) });
     // Tell them: each mentioned person once, and the author of the comment being replied to (unless they are already told as mentioned, or it is the replier).
     const tell = new Map<number, "mention" | "reply">(mentioned.map((p) => [p.id, "mention" as const]));
@@ -197,4 +201,19 @@ export async function deleteNote(actor: Actor, id: number, noteId: number): Prom
     if (done.count === 1) await recordSecurityEvent({ actorId: actor.id, action: "prism.note_deleted", resourceType: "prism_pull_request", resourceId: id, details: { repository: a.pr.repository.fullName, number: a.pr.number, noteId: note.id } }, tx);
   });
   return { ok: true, id: note.id };
+}
+
+/** Resolve a thread, or open it again, by its first comment. A reply is not a thread, and a deleted comment nobody answered is not shown, so neither can be resolved. */
+export async function setNoteResolved(actor: Actor, id: number, noteId: number, resolved: boolean): Promise<NoteResult> {
+  const a = await access(actor, id);
+  if (!a) return notFound;
+  const thread = { id: noteId, pullRequestId: id, parentId: null, OR: [{ deletedAt: null }, { replies: { some: { deletedAt: null } } }] };
+  if (!(await prisma.prismPrNote.findFirst({ where: thread, select: { id: true } }))) return notFound;
+  if (!a.canComment) return forbidden;
+  await prisma.$transaction(async (tx) => {
+    // Conditional on the other state, so doing it twice changes nothing and keeps who did it first.
+    const done = await tx.prismPrNote.updateMany({ where: { ...thread, resolvedAt: resolved ? null : { not: null } }, data: resolved ? { resolvedAt: new Date(), resolvedById: actor.id } : { resolvedAt: null, resolvedById: null } });
+    if (done.count === 1) await recordSecurityEvent({ actorId: actor.id, action: resolved ? "prism.note_resolved" : "prism.note_reopened", resourceType: "prism_pull_request", resourceId: id, details: { repository: a.pr.repository.fullName, number: a.pr.number, noteId } }, tx);
+  });
+  return { ok: true, id: noteId };
 }

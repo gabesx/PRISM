@@ -19,7 +19,7 @@ describe("FileTree", () => {
     expect(out).toContain("(this file type cannot be opened)");
   });
   it("opens only the folders it is told to open", () => {
-    expect(html(null, ["docs"])).toMatch(/<details open=""[^>]*>\s*<summary[\s\S]*?<span class="truncate">docs/);
+    expect(html(null, ["docs"])).toMatch(/<details data-folder="[^"]*" open=""[^>]*>\s*<summary[\s\S]*?<span class="truncate">docs/);
     const closed = html(null, []);
     expect(closed).not.toContain("<details open");
   });

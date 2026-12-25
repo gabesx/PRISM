@@ -24,6 +24,10 @@ describe("POST /api/csp-report", () => {
     expect((await post("not json")).status).toBe(204);
     expect((await post("x".repeat(20_000))).status).toBe(204);
     expect(warn).not.toHaveBeenCalled();
+    let pulled = 0; // an endless body without a Content-Length is cut off at the limit
+    const endless = new ReadableStream<Uint8Array>({ pull: (c) => (pulled++ > 5000 ? c.close() : c.enqueue(new Uint8Array(1024))) });
+    expect((await POST(new NextRequest("http://localhost/api/csp-report", { method: "POST", body: endless, duplex: "half", headers: { "x-forwarded-for": "203.0.113.6" } }))).status).toBe(204);
+    expect(pulled).toBeLessThan(100);
     for (let i = 0; i < 70; i++) await post(report, "198.51.100.9");
     expect(warn.mock.calls.length).toBe(60); // the 61st and later from one client are dropped
   });

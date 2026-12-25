@@ -2,6 +2,7 @@
 
 import { useRouter } from "next/navigation";
 import { useState } from "react";
+import { requestJson } from "@/components/prism/api";
 
 type Person = { id: number; name: string };
 
@@ -16,20 +17,10 @@ export default function ExecutorPicker({ pullRequestId, authorLogin, current, ca
   async function save() {
     setBusy(true);
     setMessage(null);
-    try {
-      const res = await fetch(`/api/prism/pull-requests/${pullRequestId}/executor`, { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ personId: value === "" ? null : Number(value) }) });
-      if (res.ok) {
-        setMessage({ ok: true, text: "Saved." });
-        router.refresh();
-      } else {
-        const b = (await res.json().catch(() => ({}))) as { message?: string };
-        setMessage({ ok: false, text: b.message ?? "Could not save." });
-      }
-    } catch {
-      setMessage({ ok: false, text: "Could not save. Check your connection and try again." });
-    } finally {
-      setBusy(false);
-    }
+    const r = await requestJson(`/api/prism/pull-requests/${pullRequestId}/executor`, { method: "PUT", body: { personId: value === "" ? null : Number(value) }, fallback: "Could not save." });
+    setBusy(false);
+    setMessage(r.ok ? { ok: true, text: "Saved." } : { ok: false, text: r.message });
+    if (r.ok) router.refresh();
   }
 
   return (

@@ -1,6 +1,6 @@
 import { NextRequest } from "next/server";
 import { json, parseId, prismGate, readJson } from "@/lib/prism/gate";
-import { deleteExecutorPerson, PERSON_ERRORS, updateExecutorPerson } from "@/lib/prism/pulls/executor";
+import { deleteExecutorPerson, PERSON_ERRORS, updateExecutorPerson } from "@/lib/prism/pulls/executorPeople";
 
 // Rename, link/unlink ({ name?, userId? }) or delete a person on the executors list. Needs prism_manage.
 export async function PATCH(req: NextRequest, ctx: { params: Promise<{ id: string }> }) {

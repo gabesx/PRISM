@@ -1,82 +1,75 @@
 import hljs from "highlight.js/lib/common";
+import Link from "next/link";
 import { isValidElement, type ReactNode } from "react";
-import { Info, Lightbulb, MessageSquareWarning, OctagonAlert, TriangleAlert } from "lucide-react";
 import ReactMarkdown, { type Components } from "react-markdown";
 import rehypeSanitize, { defaultSchema } from "rehype-sanitize";
-import remarkGfm from "remark-gfm";
 import { imageNote, safeLink } from "@/lib/prism/markdownSafety";
+import { docHref } from "@/lib/prism/docs/href";
 import { imageContentType, resolveTarget } from "@/lib/prism/docs/paths";
 import { createSlugger } from "@/lib/prism/docs/slug";
+import Callout from "./Callout";
 import MermaidDiagram from "./MermaidDiagram";
 import CopyButton from "./CopyButton";
 import ZoomImage from "./ZoomImage";
-import { remarkAutolinks, remarkCallouts, remarkDetails } from "@/lib/prism/docs/markdownPlugins";
-import remarkMath from "remark-math";
+import { remarkAutolinks } from "@/lib/prism/docs/markdownPlugins";
+import { DOCUMENT_PLUGINS } from "@/lib/prism/docs/parse";
 import rehypeKatex from "rehype-katex";
 import "katex/dist/katex.min.css";
-import { erDiagram, parseCreateTables, type SqlTable } from "@/lib/prism/docs/sqlTables";
+import { sqlTables } from "./SqlTables";
 
-// Renders a repository Markdown document (a server component). Same defences as the pull request renderer (raw HTML shown as text, GitHub's
+// Renders a repository Markdown document (a server component). Same defences as the pull request renderer (raw HTML never rendered: a small safe
+// part of it becomes ordinary nodes, see lib/prism/docs/htmlSubset.ts, the rest is shown as text; GitHub's
 // sanitize allow-list, safe links only, highlighted code) PLUS what a document needs:
 //   * heading ids and anchors (GitHub-style slugs, numbered on repeats) so a link to a section works;
-//   * relative links stay inside the repository: a Markdown file becomes a PRISM route (only if it is in the tree), a heading link stays on the
-//     page, anything else (a source file, a folder, a path that climbs out of the repository) is plain text, never a link;
+//   * relative links stay inside the repository: a file the reader can show becomes a PRISM route (only if it is in the tree), a heading link stays on the
+//     page, anything else (an unsupported file, a folder, a path that climbs out of the repository) is plain text, never a link;
 //   * an image that lives in the repository loads through the authenticated image endpoint, scoped to this document; an image on another host
 //     is never loaded (it would reveal the reader to a third party).
 
 const schema = {
   ...defaultSchema,
+  // The only ids that reach this point are our own footnote ones and the places named in HTML, which already carry the "user-content-" prefix; a second one would break their links.
+  clobberPrefix: "",
   attributes: { ...defaultSchema.attributes, blockquote: [...(defaultSchema.attributes?.blockquote ?? []), "dataCallout"], details: [...(defaultSchema.attributes?.details ?? []), "open"], code: [...(defaultSchema.attributes?.code ?? []), ["className", /^language-[\w+#.-]{1,30}$/]] },
 };
 
-type HastNode = { type?: string; value?: string; children?: HastNode[] };
+type HastNode = { type?: string; tagName?: string; value?: string; properties?: Record<string, unknown>; children?: HastNode[] };
 const textOf = (n: HastNode | undefined): string => (!n ? "" : n.type === "text" ? (n.value ?? "") : (n.children ?? []).map(textOf).join(""));
 
-export function docHref(repoId: string, path: string, fragment = "", ref: string | null = null): string {
-  return `/prism/docs/${repoId}/${path.split("/").map(encodeURIComponent).join("/")}${ref ? `?${new URLSearchParams({ ref }).toString()}` : ""}${fragment ? `#${encodeURIComponent(fragment)}` : ""}`;
+/** Marks the pictures inside a link (a badge): they are drawn without a control of their own, because a link cannot hold a button or another link. */
+function rehypeLinkedImages() {
+  const walk = (node: HastNode, linked: boolean) => {
+    if (linked && node.tagName === "img") node.properties = { ...node.properties, dataLinked: true };
+    for (const c of node.children ?? []) walk(c, linked || node.tagName === "a");
+  };
+  return (tree: HastNode) => walk(tree, false);
 }
+
+/** The size to draw a picture at: the one the document asks for (HTML width, height), in the picture's real proportions when those are known. */
+export function shownSize(asked: Record<string, unknown> | undefined, real: { width: number; height: number } | undefined): { width?: number; height?: number } {
+  const n = (v: unknown) => (Number.isSafeInteger(Number(v)) && Number(v) > 0 ? Number(v) : undefined);
+  const w = n(asked?.width);
+  const h = n(asked?.height);
+  if (w === undefined && h === undefined) return { width: real?.width, height: real?.height };
+  if (!real) return { width: w, height: h };
+  return w !== undefined ? { width: w, height: Math.max(1, Math.round((real.height * w) / real.width)) } : { width: Math.max(1, Math.round((real.width * h!) / real.height)), height: h };
+}
+
 function imageSrc(repoId: string, docPath: string, imagePath: string, ref: string | null): string {
   return `/api/prism/docs/image?${new URLSearchParams({ repositoryId: repoId, doc: docPath, path: imagePath, ...(ref ? { ref } : {}) }).toString()}`;
 }
 
 export type DocContext = { repoId: string; docPath: string; openable: ReadonlySet<string>; /** "owner/name" of this repository, for #123, @user and commit links. */ repoFullName?: string; /** Pull request number -> PRISM id, for the ones PRISM has synchronised. */ prs?: Readonly<Record<number, number>>; /** The branch being read; null is the default branch. */ ref?: string | null; /** Pixel size of the repository pictures this document embeds (path -> size), where it could be read; a picture without an entry gets no width/height. */ imageSizes?: Readonly<Record<string, { width: number; height: number }>> };
 
-const CALLOUTS: Record<string, { label: string; icon: typeof Info; box: string; title: string }> = {
-  note: { label: "Note", icon: Info, box: "border-sky-500 bg-sky-50", title: "text-sky-800" },
-  tip: { label: "Tip", icon: Lightbulb, box: "border-emerald-500 bg-emerald-50", title: "text-emerald-800" },
-  important: { label: "Important", icon: MessageSquareWarning, box: "border-violet-500 bg-violet-50", title: "text-violet-800" },
-  warning: { label: "Warning", icon: TriangleAlert, box: "border-amber-500 bg-amber-50", title: "text-amber-800" },
-  caution: { label: "Caution", icon: OctagonAlert, box: "border-red-500 bg-red-50", title: "text-red-800" },
-};
-
-const KEY_STYLE = { PK: "bg-amber-400/20 text-amber-200", FK: "bg-sky-400/20 text-sky-200", UK: "bg-violet-400/20 text-violet-200" } as const;
-
-/** A CREATE TABLE as a table card: type, column, key badges. The original SQL stays one click away. */
-function TableCard({ table }: { table: SqlTable }) {
-  return (
-    <table className="w-full min-w-[18rem] max-w-md border-collapse overflow-hidden rounded-lg border border-blue-700/70 bg-slate-950 text-[0.8125rem] text-slate-100">
-      <caption className="border-b border-blue-700/70 bg-slate-950 px-3 py-2 text-center text-sm font-semibold uppercase tracking-wide text-white">{table.name}</caption>
-      <tbody>
-        {table.columns.map((c, i) => (
-          <tr key={c.name} className={i % 2 ? "bg-slate-900" : "bg-slate-800/80"}>
-            <td className="whitespace-nowrap px-3 py-1.5 font-mono text-xs text-sky-200">{c.type}</td>
-            <td className="px-3 py-1.5 font-mono text-xs font-medium">{c.name}</td>
-            <td className="w-24 whitespace-nowrap px-3 py-1.5 text-right">
-              {c.keys.map((k) => <span key={k} className={`ml-1 rounded px-1.5 py-0.5 font-mono text-[0.625rem] font-semibold ${KEY_STYLE[k]}`}>{k}</span>)}
-            </td>
-          </tr>
-        ))}
-      </tbody>
-    </table>
-  );
-}
+/** Text alignment asked for with align="center" (GitHub's sanitiser lets the attribute through; here only as a class). */
+const aligned = (node: { properties: Record<string, unknown> } | undefined) => (node?.properties.align === "center" ? " text-center [&_button]:mx-auto [&_img]:mx-auto" : node?.properties.align === "right" ? " text-right [&_button]:ml-auto [&_img]:ml-auto" : "");
 
 function heading(level: 1 | 2 | 3 | 4 | 5 | 6, slug: (t: string) => string, cls: string): Components["h1"] {
   const Tag = `h${level}` as "h1";
   const Heading: Components["h1"] = ({ node, children }) => {
-    const id = slug(textOf(node as HastNode));
+    const id = String(node?.properties.id ?? "") || slug(textOf(node as HastNode)); // the footnotes heading brings its own, which the references point at
     return (
-      <Tag id={id} className={`group scroll-mt-4 ${cls}`}>
+      <Tag id={id} className={`group scroll-mt-4 ${cls}${aligned(node)}`}>
         {children}
         <a href={`#${id}`} aria-label="Link to this section" className="ml-2 text-slate-500 no-underline opacity-0 hover:text-indigo-700 focus:opacity-100 group-hover:opacity-100">
           #
@@ -90,13 +83,13 @@ function heading(level: 1 | 2 | 3 | 4 | 5 | 6, slug: (t: string) => string, cls:
 function docComponents(ctx: DocContext): Components {
   const slug = createSlugger();
   return {
-    a: ({ href, children }) => {
+    a: ({ href, id, children, "aria-label": label, "aria-describedby": describedBy }) => {
       if (href && /^\/prism\/pull-requests\/\d{1,9}$/.test(href)) return <a href={href} className="text-indigo-700 underline hover:text-indigo-900">{children}</a>; // a PRISM link made by the autolinker
       const t = resolveTarget(ctx.docPath, href);
-      if (t.kind === "anchor") return <a href={`#${encodeURIComponent(t.fragment)}`} className="text-indigo-700 underline hover:text-indigo-900">{children}</a>;
+      if (t.kind === "anchor") return <a href={`#${encodeURIComponent(t.fragment)}`} id={id} aria-label={label} aria-describedby={describedBy} className="text-indigo-700 underline hover:text-indigo-900">{children}</a>;
       if (t.kind === "repo") {
         return ctx.openable.has(t.path) ? (
-          <a href={docHref(ctx.repoId, t.path, t.fragment, ctx.ref ?? null)} className="text-indigo-700 underline hover:text-indigo-900">{children}</a>
+          <Link prefetch={false} href={docHref(ctx.repoId, t.path, t.fragment, ctx.ref ?? null)} className="text-indigo-700 underline hover:text-indigo-900">{children}</Link>
         ) : (
           <span>{children}</span>
         );
@@ -108,16 +101,20 @@ function docComponents(ctx: DocContext): Components {
         <span>{children}</span>
       );
     },
-    img: ({ src, alt }) => {
+    img: ({ node, src, alt }) => {
+      const linked = Boolean(node?.properties.dataLinked);
       const t = resolveTarget(ctx.docPath, typeof src === "string" ? src : null);
       if (t.kind === "repo" && imageContentType(t.path)) {
-        return <ZoomImage src={imageSrc(ctx.repoId, ctx.docPath, t.path, ctx.ref ?? null)} alt={alt ?? ""} name={t.path.slice(t.path.lastIndexOf("/") + 1)} width={ctx.imageSizes?.[t.path]?.width} height={ctx.imageSizes?.[t.path]?.height} className="my-3 h-auto max-w-full rounded border border-slate-200" />;
+        const name = t.path.slice(t.path.lastIndexOf("/") + 1);
+        const picture = { src: imageSrc(ctx.repoId, ctx.docPath, t.path, ctx.ref ?? null), ...shownSize(node?.properties, ctx.imageSizes?.[t.path]), className: "my-3 h-auto max-w-full rounded border border-slate-200" };
+        // eslint-disable-next-line @next/next/no-img-element -- same-origin authenticated image: nothing for the image optimizer to fetch
+        return linked ? <img {...picture} alt={alt || name} loading="lazy" /> : <ZoomImage {...picture} alt={alt ?? ""} name={name} />;
       }
       const safe = t.kind === "external" ? safeLink(t.href) : null;
       return (
         <span className="inline-flex items-center gap-1 rounded border border-slate-200 bg-slate-50 px-1.5 py-0.5 text-xs text-slate-600">
           {imageNote(alt)} (not loaded)
-          {safe?.startsWith("http") && (
+          {!linked && safe?.startsWith("http") && (
             <a href={safe} target="_blank" rel="noopener noreferrer nofollow" className="text-indigo-700 underline">open</a>
           )}
         </span>
@@ -137,18 +134,8 @@ function docComponents(ctx: DocContext): Components {
       const code = isValidElement(children) ? (children.props as { className?: string; children?: ReactNode }) : null;
       if (code && /\blanguage-mermaid\b/.test(code.className ?? "")) return <MermaidDiagram source={String(code.children ?? "").replace(/\n$/, "")} />;
       if (code && /\blanguage-sql\b/.test(code.className ?? "")) {
-        const sql = String(code.children ?? "");
-        const tables = parseCreateTables(sql);
-        const er = erDiagram(tables);
-        if (tables.length) {
-          return (
-            <figure className="my-4 space-y-3">
-              <div className="flex flex-wrap gap-4">{tables.map((t, i) => <TableCard key={`${t.name}-${i}`} table={t} />)}</div>
-              {er && <MermaidDiagram source={er} />}
-              <details className="text-xs text-slate-500"><summary className="cursor-pointer">Show SQL</summary><pre className="mt-2 overflow-x-auto rounded-lg border border-slate-200 bg-slate-50 p-3 font-mono text-[0.85em] text-slate-800">{sql}</pre></details>
-            </figure>
-          );
-        }
+        const tables = sqlTables(String(code.children ?? ""));
+        if (tables) return tables;
       }
       const raw = code ? String(code.children ?? "").replace(/\n$/, "") : "";
       return (
@@ -173,22 +160,16 @@ function docComponents(ctx: DocContext): Components {
     h4: heading(4, slug, "mb-2 mt-4 text-[1.05em] font-semibold text-slate-900"),
     h5: heading(5, slug, "mb-1.5 mt-4 text-[1em] font-semibold text-slate-900"),
     h6: heading(6, slug, "mb-1.5 mt-4 text-[1em] font-semibold text-slate-700"),
-    p: ({ children }) => <p className="my-3">{children}</p>,
+    p: ({ node, children }) => <p className={`my-3${aligned(node)}`}>{children}</p>,
+    div: ({ node, children }) => <div className={`my-3${aligned(node)}`}>{children}</div>,
+    kbd: ({ children }) => <kbd className="rounded border border-slate-300 bg-slate-50 px-1.5 py-0.5 font-mono text-[0.8em] text-slate-700">{children}</kbd>,
     ul: ({ className, children }) => <ul className={`my-3 pl-6 ${className?.includes("contains-task-list") ? "list-none pl-1" : "list-disc"}`}>{children}</ul>,
     ol: ({ children }) => <ol className="my-3 list-decimal pl-6">{children}</ol>,
-    li: ({ children }) => <li className="my-1">{children}</li>,
+    li: ({ id, children }) => <li id={id} className="my-1">{children}</li>,
     input: ({ type, checked }) => (type === "checkbox" ? <input type="checkbox" checked={!!checked} disabled readOnly aria-label={checked ? "Done" : "Not done"} className="mr-2 align-middle" /> : null),
     blockquote: ({ node, children }) => {
       const kind = String((node?.properties as { dataCallout?: unknown } | undefined)?.dataCallout ?? "");
-      const style = CALLOUTS[kind];
-      if (!style) return <blockquote className="my-3 border-l-4 border-slate-300 pl-4 text-slate-600">{children}</blockquote>;
-      const Icon = style.icon;
-      return (
-        <aside role="note" aria-label={style.label} className={`my-4 rounded-lg border-l-4 px-4 py-2.5 ${style.box}`}>
-          <p className={`mb-1 flex items-center gap-1.5 text-sm font-semibold ${style.title}`}><Icon size={16} aria-hidden="true" />{style.label}</p>
-          <div className="text-slate-800 [&>*:first-child]:mt-0 [&>*:last-child]:mb-0">{children}</div>
-        </aside>
-      );
+      return <Callout kind={kind}>{children}</Callout>;
     },
     hr: () => <hr className="my-6 border-slate-200" />,
   };
@@ -198,9 +179,9 @@ export default function DocMarkdown({ markdown, ctx }: { markdown: string; ctx: 
   return (
     <div className="text-[0.9375rem] leading-7 text-slate-800 break-words [&>*:first-child]:mt-0">
       <ReactMarkdown
-        remarkPlugins={[remarkGfm, [remarkMath, { singleDollarTextMath: false }], remarkCallouts, remarkDetails, ...(ctx.repoFullName ? [[remarkAutolinks, { repo: ctx.repoFullName, prs: ctx.prs ?? {} }] as [typeof remarkAutolinks, Parameters<typeof remarkAutolinks>[0]]] : [])]}
+        remarkPlugins={[...DOCUMENT_PLUGINS, ...(ctx.repoFullName ? [[remarkAutolinks, { repo: ctx.repoFullName, prs: ctx.prs ?? {} }] as [typeof remarkAutolinks, Parameters<typeof remarkAutolinks>[0]]] : [])]}
         // Math is typeset AFTER sanitising: only the plain math markers survive the allow-list, and KaTeX's own output (which the allow-list would strip) is not user markup. `trust` stays off, so \href, \url and friends are refused.
-        rehypePlugins={[[rehypeSanitize, schema], [rehypeKatex, { throwOnError: false, trust: false, strict: "ignore", maxExpand: 1000, maxSize: 30 }]]} components={docComponents(ctx)} urlTransform={(u) => u}>
+        rehypePlugins={[[rehypeSanitize, schema], rehypeLinkedImages, [rehypeKatex, { throwOnError: false, trust: false, strict: "ignore", maxExpand: 1000, maxSize: 30 }]]} components={docComponents(ctx)} urlTransform={(u) => u}>
         {markdown}
       </ReactMarkdown>
     </div>

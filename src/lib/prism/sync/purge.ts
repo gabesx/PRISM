@@ -1,6 +1,6 @@
 import { prisma } from "@/lib/db";
 import { recordSecurityEvent } from "@/lib/audit/security";
-import { PURGE_AFTER_DAYS } from "../constants";
+import { PURGE_AFTER_DAYS, SYNC_RUN_RETENTION_DAYS } from "../constants";
 
 // Retention. Access to a repository's pull requests stops the instant it is disabled or removed (the grant path checks the repository's status on
 // every read). The COPY of its data is kept for PURGE_AFTER_DAYS in case it is switched back on, then removed.
@@ -29,6 +29,11 @@ export async function purgeInaccessible(now: Date = new Date()): Promise<PurgeRe
     });
   }
   return out;
+}
+
+/** The history of passes, past its retention (one row per repository per hour otherwise adds up for ever). */
+export async function pruneSyncRuns(now: Date = new Date()): Promise<number> {
+  return (await prisma.prismSyncRun.deleteMany({ where: { startedAt: { lt: new Date(now.getTime() - SYNC_RUN_RETENTION_DAYS * 86_400_000) } } })).count;
 }
 
 /** Check rows whose commit is no longer the head of any pull request (after a force push or a closed PR's head moved). */

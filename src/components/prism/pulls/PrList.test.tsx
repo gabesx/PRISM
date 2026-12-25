@@ -3,18 +3,18 @@ import { describe, expect, it, vi } from "vitest";
 import type { Facets, ListResult, PrListItem } from "@/lib/prism/pulls/list";
 import { parseQuery } from "@/lib/prism/pulls/search";
 
-vi.mock("next/navigation", () => ({ useRouter: () => ({ push: vi.fn() }), usePathname: () => "/prism", useSearchParams: () => new URLSearchParams() }));
+vi.mock("next/navigation", () => ({ useRouter: () => ({ push: vi.fn(), refresh: vi.fn() }), usePathname: () => "/prism", useSearchParams: () => new URLSearchParams() }));
 const { default: PrList } = await import("./PrList");
 
 const NOW = Date.parse("2026-11-08T12:00:00Z");
 const item = (n: number, over: Partial<PrListItem> = {}): PrListItem => ({
   id: n, repositoryId: 1, repository: "allofresh/alpha", number: n, title: `Title ${n}`, state: "open", isDraft: false, authorLogin: "alice", authorType: "User", reviewState: "none", reviewDecision: null,
   checkState: "success", checkTotal: 2, checkPartial: false, commentCount: 3, labels: [], assignees: [], executorName: null, requestedReviewers: [], requestedTeams: [], createdAt: "2026-11-07T12:00:00Z", updatedAt: "2026-11-08T11:00:00Z",
-  closedAt: null, mergedAt: null, headRef: "f", baseRef: "main", ...over,
+  closedAt: null, mergedAt: null, headRef: "f", baseRef: "main", unseen: false, ...over,
 });
 const FACETS: Facets = { repositories: [{ id: 1, fullName: "allofresh/alpha" }, { id: 2, fullName: "allofresh/charlie" }], authors: [{ login: "alice", count: 2 }], labels: [{ name: "bug", color: null, count: 1 }], assignees: [], executors: [{ name: "Qyaqya", count: 1 }] };
 const result = (over: Partial<ListResult> = {}): ListResult => ({
-  view: "all", hasAccess: true, tab: "open", counts: { open: 2, closed: 5 }, total: 2, page: 1, perPage: 25, items: [item(1), item(2)], teamRequested: [], identity: null, query: parseQuery(""), queryText: "",
+  view: "all", hasAccess: true, tab: "open", counts: { open: 2, closed: 5 }, total: 2, page: 1, perPage: 25, items: [item(1), item(2)], teamRequested: [], teamRequestedMore: false, identity: null, query: parseQuery(""), queryText: "",
   freshness: { state: "fresh", oldestSuccessAt: "2026-11-08T11:50:00Z", repositories: [] }, ...over,
 });
 const render = (r: ListResult) => renderToStaticMarkup(<PrList result={r} facets={FACETS} now={NOW} />);
@@ -65,7 +65,7 @@ describe("PrList", () => {
   it("says why a personal view is empty when the GitHub account is not linked (and shows no list)", () => {
     const html = render(result({ view: "authored", items: [], identity: { status: "unlinked", reason: "not_linked" } }));
     expect(html).toContain("Your GitHub account is not linked.");
-    expect(html).toContain("Link it in Settings");
+    expect(html).toContain("Click your name at the bottom of the sidebar");
     expect(html).not.toContain('aria-label="Pull requests"');
   });
   it("the Assigned view keeps its list when the GitHub account is not linked (explicit executor assignments need none) and explains what is left out", () => {
@@ -121,5 +121,44 @@ describe("PrList", () => {
     const html = render(result({ items: [item(1, { title: '<img src=x onerror=alert(1)>' })] }));
     expect(html).not.toContain("<img src=x");
     expect(html).toContain("&lt;img src=x onerror=alert(1)&gt;");
+  });
+  it("the other tab's link leaves out a state in the search (it would win over the tab, so the click would do nothing); the current tab keeps it", () => {
+    const html = render(result({ queryText: "state:closed label:bug", query: parseQuery("state:closed label:bug"), tab: "closed" }));
+    expect(html).toMatch(/href="\/prism\?q=label%3Abug"[^>]*>\s*Open/);
+    expect(html).toMatch(/href="\/prism\?q=state%3Aclosed\+label%3Abug&amp;tab=closed"[^>]*>\s*Closed/);
+  });
+  it("says a page past the end does not exist, instead of claiming nothing matches", () => {
+    const html = render(result({ items: [], total: 60, page: 99, queryText: "fix" }));
+    expect(html.replace(/<!-- -->/g, "")).toContain("There is no page 99.");
+    expect(html).toContain('href="/prism?q=fix"');
+    expect(html).not.toContain("No pull requests match");
+    expect(html).not.toContain("of 3");
+  });
+  it("says when more team requests exist than are shown", () => {
+    const over = { view: "review-requests" as const, teamRequested: [item(9)], identity: { status: "linked" as const, login: "a", loginKey: "a", githubUserId: null } };
+    expect(render(result({ ...over, teamRequestedMore: true }))).toContain("are shown. Narrow the search");
+    expect(render(result(over))).not.toContain("Narrow the search");
+  });
+});
+
+describe("what is the person's own, and what leaves the page", () => {
+  it("marks only pull requests changed since they were opened, in words", () => {
+    expect(render(result())).not.toContain("Updated since you opened it");
+    expect(render(result({ items: [item(1, { unseen: true }), item(2)] })).match(/Updated since you opened it/g)).toHaveLength(1);
+  });
+  it("exports exactly the list shown, and says beforehand when it will be cut off", () => {
+    const html = render(result({ view: "assigned", tab: "closed", queryText: "label:bug" })).replaceAll("&amp;", "&");
+    expect(html).toContain('href="/api/prism/pull-requests/export?view=assigned&tab=closed&q=label%3Abug"');
+    expect(html).toContain("Export CSV</a>");
+    expect(render(result({ total: 9000 })).replaceAll("<!-- -->", "")).toContain("Export CSV (first 5,000)</a>");
+    expect(render(result({ total: 0, items: [] }))).not.toContain("Export CSV");
+  });
+  it("lists saved views with a named button for each action, and the search help", () => {
+    const saved = [{ id: 1, name: "My bugs", view: "all" as const, tab: "open" as const, query: "label:bug", pinned: true, href: "/prism?q=label%3Abug" }];
+    const html = renderToStaticMarkup(<PrList result={result()} facets={FACETS} saved={saved} now={NOW} />);
+    expect(html).toContain('href="/prism?q=label%3Abug"');
+    expect(html).toContain('aria-label="Unpin My bugs from the sidebar"');
+    expect(html).toContain('aria-label="Delete My bugs"');
+    expect(html).toContain("has:unresolved-comments");
   });
 });

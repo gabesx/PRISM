@@ -3,18 +3,21 @@
 import { Link2Off } from "lucide-react";
 import Link from "next/link";
 import { useRef, useState } from "react";
+import { docHref } from "@/lib/prism/docs/href";
+import { recall, remember } from "./readerMemory";
 
 // "Check links": reads the repository's Markdown (the reader's own token, server side) and lists relative links, images and heading links that lead nowhere.
 
 type Issue = { doc: string; line: number | null; kind: "link" | "image" | "anchor"; target: string; reason: "missing" | "outside" | "no_heading" };
-type Result = { issues: Issue[]; checked: number; total: number; unreadable: number };
+type Result = { issues: Issue[]; checked: number; total: number; unreadable: number; truncated: boolean };
 type State = { status: "idle" } | { status: "loading" } | { status: "error"; message: string } | { status: "done"; result: Result };
 
-const WHY: Record<Issue["reason"], string> = { missing: "not in the repository", outside: "points outside the repository", no_heading: "no such heading in this document" };
+const WHY: Record<Issue["reason"], string> = { missing: "not in the repository", outside: "points outside the repository", no_heading: "no such heading" };
 const WHAT: Record<Issue["kind"], string> = { link: "Link", image: "Image", anchor: "Heading link" };
 
 export default function LinkCheck({ repoId, refParam }: { repoId: string; refParam: string | null }) {
-  const [state, setState] = useState<State>({ status: "idle" });
+  const key = `links:${repoId}:${refParam ?? ""}`; // kept while the documents with problems are opened
+  const [state, setState] = useState<State>(() => recall<State>(key) ?? { status: "idle" });
   const seq = useRef(0);
 
   async function run() {
@@ -25,7 +28,9 @@ export default function LinkCheck({ repoId, refParam }: { repoId: string; refPar
       const body = (await res.json().catch(() => ({}))) as Partial<Result> & { message?: string };
       if (mine !== seq.current) return;
       if (!res.ok || !Array.isArray(body.issues)) return setState({ status: "error", message: body.message ?? "The check is not available right now." });
-      setState({ status: "done", result: body as Result });
+      const done: State = { status: "done", result: body as Result };
+      remember(key, done);
+      setState(done);
     } catch {
       if (mine === seq.current) setState({ status: "error", message: "The check is not available right now." });
     }
@@ -45,11 +50,11 @@ export default function LinkCheck({ repoId, refParam }: { repoId: string; refPar
           <p className="border-b border-slate-100 px-3 py-1.5 text-[0.6875rem] text-slate-500">
             {state.result.issues.length === 0 ? "No broken links or images found" : `${state.result.issues.length} problem${state.result.issues.length === 1 ? "" : "s"}`} in {state.result.checked} of {state.result.total} document{state.result.total === 1 ? "" : "s"}
             {state.result.total > state.result.checked + state.result.unreadable ? " (the first 60 are checked)" : ""}
-            {state.result.unreadable ? `; ${state.result.unreadable} could not be read` : ""}. Web addresses are not checked.
+            {state.result.unreadable ? `; ${state.result.unreadable} could not be read` : ""}. Web addresses are not checked.{state.result.truncated ? " GitHub returned an incomplete file list for this very large repository, so missing files are not reported." : ""}
           </p>
           {[...byDoc.entries()].map(([doc, issues]) => (
             <div key={doc} className="border-b border-slate-100 px-3 py-2 last:border-0">
-              <Link href={`/prism/docs/${encodeURIComponent(repoId)}/${doc.split("/").map(encodeURIComponent).join("/")}${refParam ? `?${new URLSearchParams({ ref: refParam })}` : ""}`} className="block truncate font-mono text-xs font-semibold text-indigo-700 hover:underline">{doc}</Link>
+              <Link href={docHref(repoId, doc, "", refParam)} className="block truncate font-mono text-xs font-semibold text-indigo-700 hover:underline">{doc}</Link>
               <ul className="mt-1 space-y-0.5">
                 {issues.map((i, n) => (
                   <li key={n} className="text-[0.6875rem] text-slate-600">

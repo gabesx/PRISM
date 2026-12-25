@@ -17,12 +17,14 @@ vi.mock("@/lib/audit/security", () => ({ recordSecurityEvent: vi.fn(async () => 
 vi.mock("@/lib/rateLimit", () => ({ hitRateLimit: async () => ({ allowed: true, count: 1, retryAfterSeconds: 60 }) }));
 
 const data = {
-  readable: vi.fn(async () => []),
   listRepos: vi.fn(async () => []),
   setStatus: vi.fn(async () => ({ ok: true, status: "onboarded" })),
   health: vi.fn(async () => ({ state: "ok" })),
   reconcile: vi.fn(async () => ({ ok: true, error: null, installations: 0, failed: 0 })),
   sweep: vi.fn(async () => ({ claimed: 0, done: 0, failed: 0, pruned: 0 })),
+  activity: vi.fn(async () => ({ items: [], nextBeforeId: null })),
+  syncRuns: vi.fn(async () => ({ runs: [], nextBeforeId: null })),
+  syncRetry: vi.fn(async () => ({ status: "queued", pullRequests: 0, deliveries: 0 })),
   list: vi.fn(async () => ({ view: "all", items: [], counts: { open: 0, closed: 0 }, identity: null, query: {}, freshness: {} })),
   facets: vi.fn(async () => ({ repositories: [], authors: [], labels: [], assignees: [] })),
   setExecutor: vi.fn(async () => ({ ok: true, executor: null, changed: false })),
@@ -31,24 +33,47 @@ const data = {
   deletePerson: vi.fn(async () => "ok"),
   createNote: vi.fn(async () => ({ ok: true, id: 1 })),
   editNote: vi.fn(async () => ({ ok: true, id: 2 })),
+  resolveNote: vi.fn(async () => ({ ok: true, id: 1 })),
+  savedViews: vi.fn(async () => []),
+  saveView: vi.fn(async () => ({ ok: true, view: {} })),
+  changeView: vi.fn(async () => ({ ok: true, view: {} })),
+  dropView: vi.fn(async () => true),
+  seen: vi.fn(async () => ({ cleared: false })),
+  exportCsv: vi.fn(async () => ({ csv: "", rows: 0, total: 0 })),
+  refresh: vi.fn(async () => ({ status: "cooldown", retryAfterSeconds: 5 })),
   deleteNote: vi.fn(async () => ({ ok: true, id: 2 })),
   listNotif: vi.fn(async () => ({ unread: 0, items: [] })),
   markRead: vi.fn(async () => 0),
+  counts: vi.fn(async () => ({ assigned: 0, reviewRequests: null })),
+  quickSearch: vi.fn(async () => []),
   docs: vi.fn(async () => ({ ok: true, value: {} })),
   docsScope: vi.fn(async () => null),
   docsConn: vi.fn(async () => ({ status: "none" })),
+  docsEntries: vi.fn(async () => []),
+  docsPin: vi.fn(async () => "ok"),
   docsDisconnect: vi.fn(async () => false),
 };
-vi.mock("@/lib/prism/scope", () => ({ readableRepositories: data.readable, grantLevelFor: async () => null }));
+vi.mock("@/lib/prism/scope", () => ({ grantLevelFor: async () => null }));
 vi.mock("@/lib/prism/repositories", () => ({ listRepositories: data.listRepos, setRepositoryStatus: data.setStatus }));
 vi.mock("@/lib/prism/installations", () => ({ healthSnapshot: data.health, runReconciliationFromEnv: data.reconcile }));
+vi.mock("@/lib/prism/activity", () => ({ listActivity: data.activity, isActivityArea: () => true }));
+vi.mock("@/lib/prism/sync/runs", () => ({ listSyncRuns: data.syncRuns }));
+vi.mock("@/lib/prism/sync/retry", () => ({ retryFailed: data.syncRetry }));
 vi.mock("@/lib/prism/process", () => ({ sweepInbox: data.sweep }));
-vi.mock("@/lib/prism/pulls/executor", async (orig) => ({ ...(await orig<typeof import("@/lib/prism/pulls/executor")>()), setExecutor: data.setExecutor, createExecutorPerson: data.createPerson, updateExecutorPerson: data.updatePerson, deleteExecutorPerson: data.deletePerson }));
-vi.mock("@/lib/prism/pulls/notes", () => ({ createNote: data.createNote, editNote: data.editNote, deleteNote: data.deleteNote }));
+vi.mock("@/lib/prism/pulls/executor", async (orig) => ({ ...(await orig<typeof import("@/lib/prism/pulls/executor")>()), setExecutor: data.setExecutor }));
+vi.mock("@/lib/prism/pulls/executorPeople", async (orig) => ({ ...(await orig<typeof import("@/lib/prism/pulls/executorPeople")>()), createExecutorPerson: data.createPerson, updateExecutorPerson: data.updatePerson, deleteExecutorPerson: data.deletePerson }));
+vi.mock("@/lib/prism/pulls/notes", () => ({ createNote: data.createNote, editNote: data.editNote, deleteNote: data.deleteNote, setNoteResolved: data.resolveNote }));
+vi.mock("@/lib/prism/pulls/savedViews", () => ({ listSavedViews: data.savedViews, createSavedView: data.saveView, updateSavedView: data.changeView, deleteSavedView: data.dropView, SAVED_VIEW_STATUS: {} }));
+vi.mock("@/lib/prism/pulls/seen", () => ({ markSeen: data.seen }));
+vi.mock("@/lib/prism/pulls/export", () => ({ exportPullRequests: data.exportCsv }));
+vi.mock("@/lib/prism/pulls/authorised", () => ({ findAuthorised: async () => ({ repositoryId: 1, number: 1 }) }));
+vi.mock("@/lib/prism/sync/refresh", () => ({ requestRefresh: data.refresh }));
 vi.mock("@/lib/prism/pulls/notifications", () => ({ listNotifications: data.listNotif, markNotificationsRead: data.markRead }));
+vi.mock("@/lib/prism/pulls/quickSearch", () => ({ quickSearch: data.quickSearch }));
 vi.mock("@/lib/prism/docs/service", async (orig) => ({ ...(await orig<typeof import("@/lib/prism/docs/service")>()), withDocs: data.docs, docsScope: data.docsScope }));
 vi.mock("@/lib/prism/docs/connection", () => ({ connectionState: data.docsConn, deleteConnection: data.docsDisconnect }));
-vi.mock("@/lib/prism/pulls/list", () => ({ listPullRequests: data.list, listFacets: data.facets }));
+vi.mock("@/lib/prism/docs/entries", async (orig) => ({ ...(await orig<typeof import("@/lib/prism/docs/entries")>()), listEntries: data.docsEntries, setPinned: data.docsPin }));
+vi.mock("@/lib/prism/pulls/list", () => ({ listPullRequests: data.list, listFacets: data.facets, countOpenForViews: data.counts }));
 
 type Call = { name: string; need: "manage" | "access" | "comment"; offSwitch: "works" | "404"; load: () => Promise<object>; method: string; url: string; body?: unknown; params?: Record<string, string>; touched: () => number };
 const sum = (...fns: { mock: { calls: unknown[] } }[]) => () => fns.reduce((n, f) => n + f.mock.calls.length, 0);
@@ -68,10 +93,24 @@ const calls: Call[] = [
   { name: "dashboard comment add", need: "comment", offSwitch: "404", load: () => import("./pull-requests/[id]/notes/route"), method: "POST", url: "pull-requests/1/notes", body: { body: "hi" }, touched: sum(data.createNote) },
   { name: "dashboard comment edit", need: "comment", offSwitch: "404", load: () => import("./pull-requests/[id]/notes/[noteId]/route"), method: "PATCH", url: "pull-requests/1/notes/2", body: { body: "hi" }, params: { id: "1", noteId: "2" }, touched: sum(data.editNote) },
   { name: "dashboard comment delete", need: "access", offSwitch: "404", load: () => import("./pull-requests/[id]/notes/[noteId]/route"), method: "DELETE", url: "pull-requests/1/notes/2", params: { id: "1", noteId: "2" }, touched: sum(data.deleteNote) },
+  { name: "dashboard thread resolve", need: "comment", offSwitch: "404", load: () => import("./pull-requests/[id]/notes/[noteId]/route"), method: "PATCH", url: "pull-requests/1/notes/2", body: { resolved: true }, params: { id: "1", noteId: "2" }, touched: sum(data.resolveNote) },
+  { name: "pull request seen mark", need: "access", offSwitch: "404", load: () => import("./pull-requests/[id]/seen/route"), method: "POST", url: "pull-requests/1/seen", body: { updatedAt: "2026-11-08T00:00:00.000Z" }, touched: sum(data.seen) },
+  { name: "pull request refresh", need: "access", offSwitch: "404", load: () => import("./pull-requests/[id]/refresh/route"), method: "POST", url: "pull-requests/1/refresh", touched: sum(data.refresh) },
+  { name: "pull request export", need: "access", offSwitch: "404", load: () => import("./pull-requests/export/route"), method: "GET", url: "pull-requests/export", touched: sum(data.exportCsv) },
+  { name: "saved views list", need: "access", offSwitch: "404", load: () => import("./views/route"), method: "GET", url: "views", touched: sum(data.savedViews) },
+  { name: "saved view add", need: "access", offSwitch: "404", load: () => import("./views/route"), method: "POST", url: "views", body: { name: "Bugs", query: "label:bug" }, touched: sum(data.saveView) },
+  { name: "saved view change", need: "access", offSwitch: "404", load: () => import("./views/[id]/route"), method: "PATCH", url: "views/1", body: { pinned: true }, touched: sum(data.changeView) },
+  { name: "saved view delete", need: "access", offSwitch: "404", load: () => import("./views/[id]/route"), method: "DELETE", url: "views/1", touched: sum(data.dropView) },
   { name: "notifications list", need: "access", offSwitch: "404", load: () => import("./notifications/route"), method: "GET", url: "notifications", touched: sum(data.listNotif) },
   { name: "notifications mark read", need: "access", offSwitch: "404", load: () => import("./notifications/read/route"), method: "POST", url: "notifications/read", body: { all: true }, touched: sum(data.markRead) },
+  { name: "sidebar counts", need: "access", offSwitch: "404", load: () => import("./me/counts/route"), method: "GET", url: "me/counts", touched: sum(data.counts) },
+  { name: "quick switcher search", need: "access", offSwitch: "404", load: () => import("./switcher/route"), method: "GET", url: "switcher?q=12", touched: sum(data.quickSearch) },
   { name: "docs connection state", need: "access", offSwitch: "404", load: () => import("./docs/connection/route"), method: "GET", url: "docs/connection", touched: sum(data.docsScope, data.docsConn) },
   { name: "docs disconnect", need: "access", offSwitch: "404", load: () => import("./docs/connection/route"), method: "DELETE", url: "docs/connection", touched: sum(data.docsDisconnect) },
+  { name: "docs recent and pinned", need: "access", offSwitch: "404", load: () => import("./docs/recent/route"), method: "GET", url: "docs/recent", touched: sum(data.docsEntries) },
+  { name: "docs pin", need: "access", offSwitch: "404", load: () => import("./docs/recent/route"), method: "PATCH", url: "docs/recent", body: { repositoryId: "1", path: "a.md", pinned: true }, touched: sum(data.docsPin) },
+  { name: "docs history", need: "access", offSwitch: "404", load: () => import("./docs/history/route"), method: "GET", url: "docs/history?repositoryId=1&path=a.md", touched: sum(data.docs) },
+  { name: "docs change", need: "access", offSwitch: "404", load: () => import("./docs/change/route"), method: "GET", url: `docs/change?repositoryId=1&path=a.md&sha=${"a".repeat(40)}`, touched: sum(data.docs) },
   { name: "docs connect start", need: "access", offSwitch: "404", load: () => import("./docs/connect/route"), method: "GET", url: "docs/connect", touched: sum(data.docsScope) },
   { name: "docs connect callback", need: "access", offSwitch: "404", load: () => import("./docs/connect/callback/route"), method: "GET", url: "docs/connect/callback?state=x&code=y", touched: sum(data.docsScope) },
   { name: "docs repositories", need: "access", offSwitch: "404", load: () => import("./docs/repositories/route"), method: "GET", url: "docs/repositories", touched: sum(data.docs) },
@@ -82,8 +121,10 @@ const calls: Call[] = [
   { name: "docs search", need: "access", offSwitch: "404", load: () => import("./docs/search/route"), method: "GET", url: "docs/search?repositoryId=1&q=guide", touched: sum(data.docs) },
   { name: "docs link check", need: "access", offSwitch: "404", load: () => import("./docs/linkcheck/route"), method: "GET", url: "docs/linkcheck?repositoryId=1", touched: sum(data.docs) },
   { name: "docs file", need: "access", offSwitch: "404", load: () => import("./docs/file/route"), method: "GET", url: "docs/file?repositoryId=1&path=a.png", touched: sum(data.docs) },
+  { name: "activity log", need: "manage", offSwitch: "works", load: () => import("./activity/route"), method: "GET", url: "activity", touched: sum(data.activity) },
+  { name: "sync runs", need: "manage", offSwitch: "404", load: () => import("./sync/runs/route"), method: "GET", url: "sync/runs", touched: sum(data.syncRuns) },
+  { name: "sync retry", need: "manage", offSwitch: "404", load: () => import("./sync/retry/route"), method: "POST", url: "sync/retry", body: {}, touched: sum(data.syncRetry) },
   { name: "sync now", need: "manage", offSwitch: "404", load: () => import("./sync/route"), method: "POST", url: "sync", touched: sum(data.reconcile) },
-  { name: "my repositories", need: "access", offSwitch: "404", load: () => import("./me/repositories/route"), method: "GET", url: "me/repositories", touched: sum(data.readable) },
 ];
 
 const invoke = async (c: Call, params: Record<string, string> = c.params ?? { id: "1" }): Promise<number> => {

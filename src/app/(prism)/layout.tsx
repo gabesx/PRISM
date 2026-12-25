@@ -14,6 +14,6 @@ export default async function PrismLayout({ children }: { children: React.ReactN
     return <PrismNotice title="PRISM is switched off" body="The GitHub integration has not been turned on yet." secretHref="/settings" />;
   }
   return (
-    <AppShell userName={user.name}>{children}</AppShell>
+    <AppShell user={{ id: user.id, name: user.name }}>{children}</AppShell>
   );
 }

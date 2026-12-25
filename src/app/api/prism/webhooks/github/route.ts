@@ -1,6 +1,7 @@
 import { after, NextRequest, NextResponse } from "next/server";
 import { clientIp } from "@/lib/clientIp";
 import { hitRateLimit } from "@/lib/rateLimit";
+import { readBodyUpTo } from "@/lib/requestBody";
 import { loadWebhookSecrets } from "@/lib/prism/appConfig";
 import { isPullRequestEvent, MAX_WEBHOOK_BYTES } from "@/lib/prism/constants";
 import { prismEnabled, syncEnabled } from "@/lib/prism/flags";
@@ -23,10 +24,8 @@ export async function POST(req: NextRequest) {
   const secrets = await loadWebhookSecrets();
   if (secrets.length === 0) return reply({ success: false, message: "Webhooks are not configured." }, 503);
 
-  const declared = Number(req.headers.get("content-length") ?? "0");
-  if (Number.isFinite(declared) && declared > MAX_WEBHOOK_BYTES) return reply({ success: false }, 413);
-  const raw = Buffer.from(await req.arrayBuffer());
-  if (raw.length > MAX_WEBHOOK_BYTES) return reply({ success: false }, 413);
+  const raw = await readBodyUpTo(req, MAX_WEBHOOK_BYTES);
+  if (!raw) return reply({ success: false }, 413);
 
   if (!verifySignature(raw, req.headers.get("x-hub-signature-256"), secrets)) {
     // Only failures are counted: a flood of bad signatures from one client is cut off without ever throttling GitHub's own deliveries.

@@ -18,9 +18,8 @@ export function findMentions(text: string, people: readonly Person[]): MentionSp
     const key = p.name.trim().toLowerCase();
     if (key) byName.set(key, [...(byName.get(key) ?? []), p]);
   }
-  const names = [...byName.entries()].filter(([, ps]) => ps.length === 1).map(([k, ps]) => ({ key: k, person: ps[0] })).sort((a, b) => b.key.length - a.key.length);
+  const names = [...byName.entries()].filter(([, ps]) => ps.length === 1).map(([k, ps]) => ({ key: k, length: ps[0].name.trim().length, person: ps[0] })).sort((a, b) => b.length - a.length);
   if (names.length === 0) return [];
-  const lower = text.toLowerCase();
   const out: MentionSpan[] = [];
   let i = 0;
   while (i < text.length) {
@@ -28,9 +27,10 @@ export function findMentions(text: string, people: readonly Person[]): MentionSp
       i += 1;
       continue;
     }
-    const hit = names.find((n) => lower.startsWith(n.key, i + 1) && !(i + 1 + n.key.length < text.length && WORD.test(text[i + 1 + n.key.length])));
+    // Compared piece by piece in the original text: lower-casing can change a text's length ("İ"), so positions in a lower-cased copy would be off.
+    const hit = names.find((n) => text.slice(i + 1, i + 1 + n.length).toLowerCase() === n.key && !(i + 1 + n.length < text.length && WORD.test(text[i + 1 + n.length])));
     if (hit) {
-      const end = i + 1 + hit.key.length;
+      const end = i + 1 + hit.length;
       out.push({ start: i, end, person: hit.person });
       i = end;
     } else i += 1;

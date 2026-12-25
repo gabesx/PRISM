@@ -62,3 +62,18 @@ describe("ExecutorPicker and the sidebar", () => {
     expect(html).toContain("&lt;img");
   });
 });
+
+describe("the sidebar's reviewers", () => {
+  const html = (over: Partial<PrDetail>) => renderToStaticMarkup(<PrSidebar pr={pr(over)} />).replace(/<!-- -->/g, "");
+  it("shows a comment-only review", () => {
+    const h = html({ reviewers: [{ login: "eve", state: "commented" }] });
+    expect(h).toMatch(/eve <span[^>]*>Commented/);
+    expect(h).not.toContain("No reviews yet");
+  });
+  it("shows a reviewer who was asked again as awaiting review, with the earlier verdict as history", () => {
+    const h = html({ reviewers: [{ login: "Eve", state: "approved" }, { login: "bob", state: "approved" }], requestedReviewers: ["eve"] });
+    expect(h).toMatch(/Eve <span[^>]*>Awaiting review again \(earlier: approved\)/);
+    expect(h).toMatch(/bob <span[^>]*>Approved/);
+    expect(h.match(/Awaiting review/g)).toHaveLength(1);
+  });
+});

@@ -217,6 +217,28 @@ dialog::backdrop {
   --color-emerald-700: #6ee7b7;
   --color-emerald-800: #a7f3d0;
   --color-emerald-900: #d1fae5;
+
+  /* The accents of diffs, callouts and code: 200, 400 and 950 are used on surfaces that are dark in both themes, so they stay as they are. */
+  --color-sky-50: rgba(14, 165, 233, 0.12);
+  --color-sky-100: rgba(14, 165, 233, 0.2);
+  --color-sky-500: #38bdf8;
+  --color-sky-600: #38bdf8;
+  --color-sky-700: #7dd3fc;
+  --color-sky-800: #bae6fd;
+
+  --color-violet-50: rgba(139, 92, 246, 0.14);
+  --color-violet-100: rgba(139, 92, 246, 0.24);
+  --color-violet-500: #a78bfa;
+  --color-violet-600: #a78bfa;
+  --color-violet-700: #c4b5fd;
+  --color-violet-800: #ddd6fe;
+
+  --color-orange-50: rgba(249, 115, 22, 0.12);
+  --color-orange-100: rgba(249, 115, 22, 0.2);
+  --color-orange-500: #fb923c;
+  --color-orange-600: #fb923c;
+  --color-orange-700: #fdba74;
+  --color-orange-800: #fed7aa;
 }
 
 /* white is also the text colour on coloured buttons, so only the background utility is re-pointed. */

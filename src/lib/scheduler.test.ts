@@ -4,8 +4,8 @@ import { hourPass, minutePass, type SchedulerDeps } from "@/lib/scheduler";
 const deps = (over: Partial<SchedulerDeps> = {}): SchedulerDeps => ({
   enabled: async () => true,
   sweepInbox: vi.fn(async () => ({ claimed: 2, done: 2, failed: 0 })),
-  syncMinuteTick: vi.fn(async () => ({ queue: { claimed: 1, done: 1, failed: 0, released: 0 } })),
-  prismTick: vi.fn(async () => ({})),
+  syncMinuteTick: vi.fn(async () => ({ queue: { claimed: 1, done: 1, failed: 0, released: 0 }, passes: [] })),
+  prismTick: vi.fn(async () => ({ problems: [] })),
   log: vi.fn(),
   error: vi.fn(),
   ...over,
@@ -31,6 +31,13 @@ describe("scheduler passes", () => {
     const d = deps();
     await hourPass(d);
     expect(d.prismTick).toHaveBeenCalledOnce();
+    expect(d.error).not.toHaveBeenCalled();
+  });
+  it("an hourly pass whose parts failed is logged as an error naming them, not as done", async () => {
+    const d = deps({ prismTick: async () => ({ problems: ["reconcile: unauthorized", "sync: error"] }) });
+    await hourPass(d);
+    expect(d.error).toHaveBeenCalledWith(expect.any(String), "reconcile: unauthorized; sync: error");
+    expect(d.log).not.toHaveBeenCalled();
   });
   it("a failing pass is logged and never thrown", async () => {
     const d = deps({ sweepInbox: async () => { throw new Error("db down"); }, prismTick: async () => { throw new Error("github down"); } });

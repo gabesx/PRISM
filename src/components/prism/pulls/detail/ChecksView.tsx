@@ -25,11 +25,11 @@ export default function ChecksView({ summary, headSha }: { summary: ChecksSummar
         <p className="rounded-xl bg-white p-6 text-center text-sm text-slate-500 shadow-sm">No check runs or commit statuses have been reported for this commit.</p>
       ) : (
         <ul className="divide-y divide-slate-100 overflow-hidden rounded-xl bg-white shadow-sm">
-          {summary.items.map((c) => {
+          {summary.items.map((c, i) => {
             const k = CAT[c.category];
             const Icon = k.icon ?? CircleDashed;
             return (
-              <li key={`${c.kind}-${c.name}`} className="flex items-center gap-3 px-4 py-2.5 text-sm">
+              <li key={`${c.kind}-${c.name}-${i}`} className="flex items-center gap-3 px-4 py-2.5 text-sm">
                 <span title={k.label} className={k.tone}>
                   <Icon size={18} aria-hidden="true" />
                   <span className="sr-only">{k.label}</span>

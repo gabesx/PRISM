@@ -2,6 +2,16 @@ import { APPROVED_PERMISSION_SETS, type PermissionSetName } from "./constants";
 
 // Connection health, pure. The database and the GitHub calls live in installations.ts; this is the judgement on top of their results.
 
+/** The permissions stored on an installation row (JSON, name -> level). Unreadable or missing = none held. */
+export function parsePermissions(stored: string | null): Record<string, string> {
+  try {
+    const p: unknown = stored ? JSON.parse(stored) : null;
+    return p && typeof p === "object" ? (p as Record<string, string>) : {};
+  } catch {
+    return {};
+  }
+}
+
 /** What differs between the permissions GitHub reports and one expected set: extras, other levels, and missing ones, as "name:level". */
 function diffAgainst(reported: Readonly<Record<string, string>>, expected: Readonly<Record<string, string>>): string[] {
   const drift: string[] = [];
@@ -50,6 +60,8 @@ export type HealthInput = {
   installations: { status: string; lastErrorCode: string | null; lastOkAt: Date | null; drift: string[]; permissionSet?: PermissionSetName | null }[];
   /** Pull request sync is switched on: it needs the Phase B permissions. */
   syncEnabled?: boolean;
+  /** Pull request sync of the onboarded repositories, and how many queued refreshes were given up on. Only judged while sync is on. */
+  sync?: { repositories: { fullName: string; status: string; lastErrorCode: string | null; lastSuccessAt: string | null; pausedUntil: string | null }[]; deadLetters: number };
   inbox: { failed: number; oldestPendingSeconds: number | null };
   now: Date;
 };
@@ -86,6 +98,17 @@ export function judgeHealth(i: HealthInput): { state: HealthState; reasons: stri
       reasons.push("Pull request sync is on, but the installation does not hold the Phase B read permissions (pull_requests, checks, statuses).");
       error = true;
     }
+  }
+  if (i.syncEnabled && i.sync) {
+    for (const r of i.sync.repositories) {
+      if (r.status === "error") {
+        if (r.lastErrorCode === "permissions_missing") continue; // said above, once, for the installation
+        reasons.push(`${r.fullName}: the last pull request sync failed (${r.lastErrorCode ?? "error"}).`);
+        error = true;
+      } else if (r.pausedUntil) reasons.push(`${r.fullName}: pull request sync is paused by GitHub's rate limit.`);
+      else if (r.lastSuccessAt && i.now.getTime() - Date.parse(r.lastSuccessAt) > STALE_OK_MS) reasons.push(`${r.fullName}: pull requests have not been synchronised in the last 3 hours.`);
+    }
+    if (i.sync.deadLetters > 0) reasons.push(`${i.sync.deadLetters} pull request refreshes were given up after repeated failures.`);
   }
   if (i.inbox.failed > 0) reasons.push(`${i.inbox.failed} webhook deliveries failed permanently.`);
   if (i.inbox.oldestPendingSeconds !== null && i.inbox.oldestPendingSeconds > STUCK_INBOX_SECONDS) reasons.push("Webhook deliveries are waiting to be processed for more than 15 minutes.");

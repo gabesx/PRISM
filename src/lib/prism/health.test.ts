@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { judgeHealth, permissionDrift, STALE_OK_MS, type HealthInput } from "./health";
+import { judgeHealth, parsePermissions, permissionDrift, STALE_OK_MS, type HealthInput } from "./health";
 
 const now = new Date("2026-11-07T10:00:00Z");
 const base: HealthInput = {
@@ -115,5 +115,34 @@ describe("permissionVerdict: exactly one approved read-only set", () => {
     expect(needsB.reasons.join(" ")).toContain("Phase B read permissions");
     expect(judgeHealth({ ...base, syncEnabled: false, installations: [inst("A")] }).state).toBe("ok");
     expect(judgeHealth({ ...base, installations: [inst(null, ["pull_requests:write"])] }).state).toBe("error");
+  });
+});
+
+describe("judgeHealth: pull request sync", () => {
+  const repo = { fullName: "o/wms", status: "ok", lastErrorCode: null, lastSuccessAt: new Date(now.getTime() - 60_000).toISOString(), pausedUntil: null };
+  const judge = (over: Partial<Record<keyof typeof repo, string>>, deadLetters = 0, syncEnabled = true) =>
+    judgeHealth({ ...base, installations: [{ ...base.installations[0], permissionSet: "B" }], syncEnabled, sync: { repositories: [{ ...repo, ...over }], deadLetters } });
+
+  it("is ok while every repository syncs, and names the repository and the code when one fails", () => {
+    expect(judge({})).toEqual({ state: "ok", reasons: [] });
+    const failed = judge({ status: "error", lastErrorCode: "forbidden" });
+    expect(failed.state).toBe("error");
+    expect(failed.reasons).toEqual(["o/wms: the last pull request sync failed (forbidden)."]);
+  });
+  it("is degraded when a repository is paused or stale, or refreshes were given up; a first backfill still running is not stale", () => {
+    expect(judge({ status: "paused", lastErrorCode: "rate_limited", pausedUntil: new Date(now.getTime() + 60_000).toISOString() }).state).toBe("degraded");
+    expect(judge({ lastSuccessAt: new Date(now.getTime() - STALE_OK_MS - 1).toISOString() }).state).toBe("degraded");
+    expect(judge({}, 3).reasons).toEqual(["3 pull request refreshes were given up after repeated failures."]);
+    expect(judgeHealth({ ...base, syncEnabled: true, installations: [{ ...base.installations[0], permissionSet: "B" }], sync: { repositories: [{ ...repo, status: "backfilling", lastSuccessAt: null }], deadLetters: 0 } }).state).toBe("ok");
+  });
+  it("says nothing about sync while it is switched off", () => {
+    expect(judge({ status: "error", lastErrorCode: "forbidden" }, 3, false).state).toBe("ok");
+  });
+});
+
+describe("parsePermissions", () => {
+  it("reads the stored JSON; nothing stored, or something unreadable, means none held", () => {
+    expect(parsePermissions('{"metadata":"read"}')).toEqual({ metadata: "read" });
+    for (const bad of [null, "", "not json", "null", "5"]) expect(parsePermissions(bad)).toEqual({});
   });
 });

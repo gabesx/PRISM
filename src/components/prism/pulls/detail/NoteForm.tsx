@@ -4,6 +4,7 @@ import { useRouter } from "next/navigation";
 import { useId, useRef, useState } from "react";
 import { activeMention, filterPeople, type Person } from "@/lib/prism/pulls/mentions";
 import { useMentionPeople } from "./MentionPeople";
+import { requestJson } from "@/components/prism/api";
 import { isImeComposing } from "@/lib/imeKey";
 
 const MAX = 10_000;
@@ -11,19 +12,10 @@ const field = "w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text
 const primary = "rounded-lg bg-indigo-700 px-3 py-1.5 text-sm font-medium text-white hover:bg-indigo-800 disabled:opacity-50 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500";
 const ghost = "rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-sm text-slate-700 hover:bg-slate-50 disabled:opacity-50 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500";
 
-async function send(url: string, method: string, body?: object): Promise<{ ok: true } | { ok: false; message: string }> {
-  try {
-    const res = await fetch(url, { method, headers: { "content-type": "application/json" }, body: body ? JSON.stringify(body) : undefined });
-    if (res.ok) return { ok: true };
-    const b = (await res.json().catch(() => ({}))) as { message?: string };
-    return { ok: false, message: b.message ?? "Could not save." };
-  } catch {
-    return { ok: false, message: "Could not save. Check your connection and try again." };
-  }
-}
+const send = (url: string, method: string, body?: object) => requestJson(url, { method, body, fallback: "Could not save." });
 
 /** The box to write a new comment, a reply (`parentId`) or an edit (`noteId` + `initial`). Dashboard only: nothing is sent to GitHub. */
-export function NoteForm({ pullRequestId, parentId, noteId, location, initial = "", label, submitLabel, onDone }: { pullRequestId: number; parentId?: number; noteId?: number; location?: { path: string; line: number; side: "L" | "R" }; initial?: string; label: string; submitLabel: string; onDone?: () => void }) {
+export function NoteForm({ pullRequestId, parentId, noteId, location, initial = "", label, submitLabel, onDone }: { pullRequestId: number; parentId?: number; noteId?: number; location?: { path: string; line: number; side: "L" | "R"; commitSha: string | null }; initial?: string; label: string; submitLabel: string; onDone?: () => void }) {
   const router = useRouter();
   const [text, setText] = useState(initial);
   const [busy, setBusy] = useState(false);
@@ -134,6 +126,31 @@ export function NoteForm({ pullRequestId, parentId, noteId, location, initial = 
         {error ?? ""}
       </p>
     </form>
+  );
+}
+
+/** Resolve a thread, or open it again. */
+export function ResolveButton({ pullRequestId, noteId, resolved }: { pullRequestId: number; noteId: number; resolved: boolean }) {
+  const router = useRouter();
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  async function toggle() {
+    setBusy(true);
+    setError(null);
+    const r = await send(`/api/prism/pull-requests/${pullRequestId}/notes/${noteId}`, "PATCH", { resolved: !resolved });
+    setBusy(false);
+    if (!r.ok) return setError(r.message);
+    router.refresh();
+  }
+  return (
+    <div>
+      <button type="button" onClick={toggle} disabled={busy} className={ghost}>
+        {resolved ? "Reopen thread" : "Resolve thread"}
+      </button>
+      <p role="alert" className={error ? "mt-1 text-xs text-red-700" : "sr-only"}>
+        {error ?? ""}
+      </p>
+    </div>
   );
 }
 

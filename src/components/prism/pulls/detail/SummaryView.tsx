@@ -1,6 +1,7 @@
 import type { PrDetail } from "@/lib/prism/pulls/detail";
 import Markdown from "../../Markdown";
-import { REVIEW_LABEL, timeAgo } from "../format";
+import { timeAgo } from "@/lib/prism/time";
+import { REVIEW_LABEL } from "../format";
 
 /** GitHub's own description and metadata, as written there. Nothing on this page is generated or summarised by PRISM. */
 export default function SummaryView({ pr, now }: { pr: PrDetail; now: number }) {

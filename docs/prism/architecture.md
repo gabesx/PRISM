@@ -31,9 +31,9 @@ A vector picture, to test the `.svg` path (served sandboxed, so it cannot run sc
 GitHub webhooks mark a pull request dirty, a minute worker re-reads it, and an hourly pass backfills and sweeps. **Sync now** in Settings runs
 the hourly pass on demand.
 
-## What should NOT render as a picture
+## Mermaid diagram
 
-A Mermaid block is only text for now (no Mermaid renderer is installed), so it should appear as a highlighted code block:
+A Mermaid block is drawn as a diagram in the browser:
 
 ```mermaid
 sequenceDiagram
@@ -46,7 +46,9 @@ sequenceDiagram
   P-->>B: file browser + document
 ```
 
-An image on another website must also stay unloaded (it would reveal the reader to a third party):
+## What should NOT render as a picture
+
+An image on another website must stay unloaded (it would reveal the reader to a third party):
 
 ![external image](https://example.com/picture.png)
 

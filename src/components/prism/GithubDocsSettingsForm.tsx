@@ -2,6 +2,8 @@
 
 import { useState, type ReactNode } from "react";
 import { useRouter } from "next/navigation";
+import { requestJson } from "./api";
+import { useUnsaved } from "./settings/unsaved";
 import {
   SETTINGS_INPUT_CLASS,
   SettingsCheckboxCard,
@@ -30,32 +32,25 @@ export default function GithubDocsSettingsForm({ appId, privateKeySaved, webhook
   const [saving, setSaving] = useState(false);
   const [result, setResult] = useState<{ ok: boolean; msg: string } | null>(null);
   const dirty = JSON.stringify(values) !== JSON.stringify(baseline);
+  useUnsaved(dirty);
 
   async function save() {
     if (saving) return;
     setSaving(true);
     setResult(null);
-    try {
-      const res = await fetch("/api/prism/config", {
-        method: "PUT",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ appId: values.appId, privateKey: values.privateKey, webhookSecret: values.webhookSecret, docsClientId: values.clientId, docsUserLinkEnabled: values.userLinkEnabled, docsClientSecret: values.clientSecret }),
-      });
-      const data = await res.json().catch(() => ({}));
-      if (res.ok) {
-        const confirmed = { ...values, clientSecret: "", privateKey: "", webhookSecret: "" };
-        setValues(confirmed);
-        setBaseline(confirmed);
-        setResult({ ok: true, msg: "Settings saved." });
-        router.refresh();
-      } else {
-        setResult({ ok: false, msg: data.message ?? "Failed to save settings." });
-      }
-    } catch {
-      setResult({ ok: false, msg: "Network error. Please try again." });
-    } finally {
-      setSaving(false);
+    const r = await requestJson("/api/prism/config", {
+      method: "PUT",
+      body: { appId: values.appId, privateKey: values.privateKey, webhookSecret: values.webhookSecret, docsClientId: values.clientId, docsUserLinkEnabled: values.userLinkEnabled, docsClientSecret: values.clientSecret },
+      fallback: "Failed to save settings.",
+    });
+    setResult({ ok: r.ok, msg: r.ok ? "Settings saved." : r.message });
+    if (r.ok) {
+      const confirmed = { ...values, clientSecret: "", privateKey: "", webhookSecret: "" };
+      setValues(confirmed);
+      setBaseline(confirmed);
+      router.refresh();
     }
+    setSaving(false);
   }
 
   return (
@@ -83,8 +78,8 @@ export default function GithubDocsSettingsForm({ appId, privateKeySaved, webhook
           <div className="sm:col-span-2">
             <SettingsCheckboxCard
               id="prism.docs.user_link_enabled"
-              label="Let people link their own GitHub account (Settings)"
-              hint="Off hides the Integrations tab and refuses new links. People who already linked keep reading and can still disconnect."
+              label="Let people link their own GitHub account"
+              hint="People link it from their name at the bottom of the sidebar. Off refuses new links. People who already linked keep reading and can still disconnect."
               checked={values.userLinkEnabled}
               disabled={readOnly}
               onChange={(checked) => setValues((v) => ({ ...v, userLinkEnabled: checked }))}

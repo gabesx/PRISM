@@ -65,6 +65,8 @@ export const SECURITY_ACTIONS = [
   "prism.note_created",
   "prism.note_edited",
   "prism.note_deleted",
+  "prism.note_resolved",
+  "prism.note_reopened",
 ] as const;
 export type SecurityAction = (typeof SECURITY_ACTIONS)[number];
 

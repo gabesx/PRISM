@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { embeddedImagePaths } from "./references";
 import { createSlugger } from "./slug";
-import { imageContentType, isMarkdownPath, isOpenableIn, listDirectory, nearestVisibleDir, parseTreeEntries, resolveTarget, safeRepoPath, visibleEntries } from "./paths";
+import { imageContentType, isOpenableIn, nearestVisibleDir, parseTreeEntries, resolveTarget, safeRepoPath, visibleEntries, readmePath } from "./paths";
 
 // A tree with nested folders, a folder with no Markdown anywhere below it, non-Markdown files next to Markdown, a symlink and a submodule.
 const RAW = [
@@ -35,12 +35,7 @@ describe("safeRepoPath", () => {
   });
 });
 
-describe("isMarkdownPath / imageContentType", () => {
-  it("only .md (any case) is a document; a bare '.md', .markdown and .mdx are not", () => {
-    expect(isMarkdownPath("a/b.md")).toBe(true);
-    expect(isMarkdownPath("a/B.MD")).toBe(true);
-    for (const p of [".md", "a/.md", "a/b.markdown", "a/b.mdx", "a/b.md.txt", "a/b.mdd", "a/md"]) expect(isMarkdownPath(p), p).toBe(false);
-  });
+describe("imageContentType", () => {
   it("images are an allow-list by extension", () => {
     expect(imageContentType("a/b.PNG")).toBe("image/png");
     expect(imageContentType("a/b.svg")).toBe("image/svg+xml");
@@ -71,15 +66,6 @@ describe("the two tabs", () => {
     expect(names(all)).toEqual(expect.arrayContaining(["LICENSE", "src", "src/lib/util.ts", "assets/logo.svg", "link.md", "vendor/sub"]));
     expect(all.filter((e) => e.openable).map((e) => e.path).sort()).toEqual(["README.md", "assets/logo.svg", "docs/deep/er/notes.MD", "docs/diagram.png", "docs/guide.md"]);
   });
-  it("lists one folder at a time, folders first", () => {
-    const root = listDirectory(entries, "files", "");
-    expect(names(root.folders)).toEqual(["assets", "docs", "src"]);
-    expect(names(root.files)).toEqual(expect.arrayContaining(["LICENSE", "README.md"]));
-    const docs = listDirectory(entries, "docs", "docs");
-    expect(names(docs.folders)).toEqual(["docs/deep"]);
-    expect(names(docs.files)).toEqual(["docs/guide.md"]);
-    expect(listDirectory(entries, "docs", "src")).toEqual({ dir: "src", folders: [], files: [] });
-  });
   it("keeps the current folder when switching tabs, and steps up only when the folder has no Markdown", () => {
     expect(nearestVisibleDir(entries, "docs", "docs/deep")).toBe("docs/deep");
     expect(nearestVisibleDir(entries, "files", "src/lib")).toBe("src/lib");
@@ -108,7 +94,7 @@ describe("resolveTarget (links and images inside docs/deep/er/notes.MD)", () => 
     expect(resolveTarget(doc, "javascript:alert(1)")).toMatchObject({ kind: "external" }); // judged (and refused) by safeLink
   });
   it("a path that climbs out of the repository, or is malformed, resolves to nothing", () => {
-    for (const bad of ["../../../../etc/passwd", "../../../../x.md", "", "   ", "a\\b.md", "%00.md", "docs/\u0000.md", "/", "?x=1", null, undefined]) {
+    for (const bad of ["../../../../etc/passwd", "../../../../x.md", "", "   ", "a\\b.md", "%00.md", "docs/\u0000.md", "?x=1", null, undefined]) {
       expect(resolveTarget(doc, bad as never).kind, String(bad)).toBe("invalid");
     }
     expect(resolveTarget("top.md", "../x.md").kind).toBe("invalid");
@@ -116,7 +102,29 @@ describe("resolveTarget (links and images inside docs/deep/er/notes.MD)", () => 
   });
 });
 
+describe("readmePath", () => {
+  const files = (...paths: string[]) => parseTreeEntries(paths.map((path) => ({ path, type: "blob", mode: "100644" })));
+  it("is the README of the top folder, else of docs/, whatever its case", () => {
+    expect(readmePath(files("a.md", "docs/README.md", "Readme.md"))).toBe("Readme.md");
+    expect(readmePath(files("docs/README.md", "src/README.md"))).toBe("docs/README.md");
+    expect(readmePath(files("src/README.md", "README.txt"))).toBeNull();
+  });
+});
+
+describe("resolveTarget and the repository root", () => {
+  it("the root itself is a real place, not a path outside the repository", () => {
+    for (const [doc, t] of [["docs/a.md", "/"], ["docs/a.md", ".."], ["docs/a.md", "../"], ["a.md", "."], ["a.md", "./"]]) expect(resolveTarget(doc, t), t).toEqual({ kind: "root" });
+    expect(resolveTarget("a.md", "../").kind).toBe("invalid");
+  });
+  it("a name that only starts with two dots is a name", () => {
+    expect(resolveTarget("a.md", "..notes.md")).toEqual({ kind: "repo", path: "..notes.md", fragment: "" });
+  });
+});
+
 describe("embeddedImagePaths", () => {
+  it("sees the pictures the page draws inside a <details> written as one block", () => {
+    expect([...embeddedImagePaths("<details><summary>S</summary>\n![a](b.png)\n</details>", "docs/a.md")]).toEqual(["docs/b.png"]);
+  });
   it("collects only repository images that the document really embeds (inline and reference style)", () => {
     const md = [
       "![a](img/one.png) and ![b](../shared/two.PNG \"title\")",

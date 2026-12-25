@@ -1,13 +1,13 @@
 import { prisma } from "@/lib/db";
 import type { GrantLevel } from "./constants";
 
-// Repository scope: the ONLY place that decides which repositories may be opened. There are no per-person grants: every signed-in account sees every
-// repository that holds right now (read from the database on every call, nothing cached, so a revocation, a disabled repository or a suspended
-// installation takes effect immediately):
-//   * the person has an ACTIVE (not revoked) grant on it,
+// Repository scope: the ONLY place that decides which repositories may be opened. There are no per-person grants: everyone sees every repository for which
+// this holds right now (read from the database on every call, nothing cached, so disabling a repository or suspending an installation takes effect
+// immediately):
 //   * the repository is `onboarded` (not discovered, disabled or removed),
 //   * its installation is `active` (not suspended or uninstalled).
-// The caller has separately passed the global capability check (gate.ts). Neither side replaces the other, and `prism_manage` is not a grant.
+// The caller has separately passed the global capability check (gate.ts). Neither side replaces the other. The person's id is accepted
+// so that callers already say who is asking; it decides nothing today.
 
 const READABLE = { status: "onboarded", installation: { status: "active" } } as const;
 

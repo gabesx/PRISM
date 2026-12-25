@@ -42,13 +42,31 @@ type Obj = Record<string, unknown>;
 const isObj = (v: unknown): v is Obj => typeof v === "object" && v !== null && !Array.isArray(v);
 const str = (v: unknown, max = 2000): string | undefined => (typeof v === "string" && v.trim() ? v.slice(0, max) : undefined);
 
+/** An alias is an object or list reached a second time. Every object is visited once, however often it is shared, so this cannot itself blow up. */
+function tooManyAliases(doc: unknown): boolean {
+  const seen = new Set<object>();
+  const todo = [doc];
+  let aliases = 0;
+  while (todo.length) {
+    const v = todo.pop();
+    if (typeof v !== "object" || v === null) continue;
+    if (seen.has(v)) {
+      if (++aliases > MAX_ALIASES) return true;
+      continue;
+    }
+    seen.add(v);
+    for (const child of Object.values(v)) todo.push(child);
+  }
+  return false;
+}
+
 /** Parse text as YAML or JSON. Null when it is not parseable, too large, or looks like an alias bomb. */
 export function parseStructured(text: string, kind: "yaml" | "json"): unknown {
   if (text.length > MAX_TEXT) return null;
   try {
     if (kind === "json") return JSON.parse(text);
-    if ((text.match(/\*[A-Za-z0-9_-]+/g) ?? []).length > MAX_ALIASES) return null; // YAML anchors can expand exponentially
-    return load(text);
+    const doc = load(text); // the default schema has no merge ("<<"), so an alias only ever shares an object: counting them after loading is enough
+    return tooManyAliases(doc) ? null : doc;
   } catch {
     return null;
   }
@@ -79,12 +97,15 @@ function deref(root: Obj, node: unknown, seen: Set<string> = new Set()): { value
   return { value: cur, name };
 }
 
+/** Never String() a list or object: nested aliases would multiply into a text of any length. */
+const enumValue = (v: unknown) => (typeof v === "object" && v !== null ? "object" : String(v).slice(0, 30));
+
 function labelOf(root: Obj, schema: unknown, depth = 0): string {
   if (isObj(schema) && typeof schema.$ref === "string" && !schema.$ref.startsWith("#/")) return "any"; // a URL or file reference: never followed
   const { value, name } = deref(root, schema);
   if (name && isObj(schema) && typeof schema.$ref === "string") return name;
   if (!isObj(value)) return "any";
-  if (Array.isArray(value.enum)) return `enum(${value.enum.slice(0, 8).map((v) => String(v).slice(0, 30)).join(" | ")}${value.enum.length > 8 ? " | …" : ""})`;
+  if (Array.isArray(value.enum)) return `enum(${value.enum.slice(0, 8).map(enumValue).join(" | ")}${value.enum.length > 8 ? " | …" : ""})`;
   for (const k of ["oneOf", "anyOf", "allOf"] as const) {
     const parts = value[k];
     if (Array.isArray(parts) && depth < 3) return `${k}<${parts.slice(0, 5).map((p) => labelOf(root, p, depth + 1)).join(", ")}>`;

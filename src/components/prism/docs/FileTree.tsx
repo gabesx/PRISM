@@ -16,7 +16,7 @@ export default function FileTree({ nodes, activePath, open, href, depth = 0 }: P
       {nodes.map((n) =>
         n.kind === "folder" ? (
           <li key={n.path}>
-            <details open={open.has(n.path)} className="group/folder">
+            <details data-folder={n.path} open={open.has(n.path)} className="group/folder">
               <summary style={pad} className="flex cursor-pointer list-none items-center gap-1.5 rounded-lg py-1.5 pr-2 text-xs font-medium text-slate-700 hover:bg-slate-200/50 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 [&::-webkit-details-marker]:hidden">
                 <ChevronRight size={14} aria-hidden="true" className="shrink-0 text-slate-400 transition-transform group-open/folder:rotate-90" />
                 <Folder size={15} aria-hidden="true" className="shrink-0 text-indigo-500/80" />
@@ -27,7 +27,7 @@ export default function FileTree({ nodes, activePath, open, href, depth = 0 }: P
           </li>
         ) : n.openable ? (
           <li key={n.path}>
-            <Link href={href(n.path)} aria-current={activePath === n.path ? "page" : undefined} style={{ paddingLeft: `${26 + depth * 14}px` }} className={`flex items-center gap-2 rounded-lg py-1.5 pr-2 text-xs focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 ${activePath === n.path ? "bg-indigo-50 font-semibold text-indigo-700 ring-1 ring-inset ring-indigo-200/80" : "font-medium text-slate-700 hover:bg-slate-200/50"}`}>
+            <Link data-file={n.path} href={href(n.path)} aria-current={activePath === n.path ? "page" : undefined} style={{ paddingLeft: `${26 + depth * 14}px` }} className={`flex items-center gap-2 rounded-lg py-1.5 pr-2 text-xs focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 ${activePath === n.path ? "bg-indigo-50 font-semibold text-indigo-700 ring-1 ring-inset ring-indigo-200/80" : "font-medium text-slate-700 hover:bg-slate-200/50"}`}>
               <FileText size={14} aria-hidden="true" className={`shrink-0 ${activePath === n.path ? "text-indigo-600" : "text-slate-400"}`} />
               <span className="truncate">{n.name}</span>
             </Link>

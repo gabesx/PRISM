@@ -1,18 +1,11 @@
 import { ExternalLink } from "lucide-react";
 import type { CommitsResult } from "@/lib/prism/pulls/detail";
-import { timeAgo } from "../format";
-
-const REASON: Record<string, string> = {
-  not_configured: "The GitHub connection is not configured on this server.",
-  permissions: "PRISM does not currently hold the read access it needs to list commits.",
-  rate_limited: "GitHub asked PRISM to wait (rate limit). Try again in a few minutes.",
-  not_found: "GitHub no longer has this pull request or repository for PRISM.",
-  unavailable: "GitHub could not be reached just now. Try again in a moment.",
-};
+import { timeAgo } from "@/lib/prism/time";
+import FailureNotice from "./FailureNotice";
 
 /** The commits of the pull request, read from GitHub when the tab is opened (they are not stored). */
 export default function CommitsView({ result, now }: { result: NonNullable<CommitsResult>; now: number }) {
-  if (!result.ok) return <p role="alert" className="rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900">{REASON[result.reason] ?? REASON.unavailable}</p>;
+  if (!result.ok) return <FailureNotice reason={result.reason} what="list commits" />;
   const { items, complete } = result.commits;
   if (items.length === 0) return <p className="rounded-xl bg-white p-6 text-center text-sm text-slate-500 shadow-sm">GitHub lists no commits for this pull request.</p>;
   return (

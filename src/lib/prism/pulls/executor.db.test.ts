@@ -14,7 +14,8 @@ const { invalidateSettingsSnapshot } = await import("@/lib/settings");
 const { mapPullRequest } = await import("../sync/mapper");
 const { upsertPullRequest, removePullRequest } = await import("../sync/store");
 const { listPullRequests, listFacets } = await import("./list");
-const { executorChoices, setExecutor: setExecutorRaw, createExecutorPerson, updateExecutorPerson, deleteExecutorPerson } = await import("./executor");
+const { executorChoices, setExecutor: setExecutorRaw } = await import("./executor");
+const { createExecutorPerson, updateExecutorPerson, deleteExecutorPerson } = await import("./executorPeople");
 
 const existing = (await prisma.prismInstallation.count()) + (await prisma.prismRepository.count());
 if (existing > 0) throw new Error("Refusing to run: this database already holds PRISM data and the tests empty the prism_* tables. Use a fresh throwaway database.");
@@ -205,5 +206,22 @@ describe("the Assigned view and the assignee search read the executor", () => {
     await setExecutor(me.id, pr1, qya.id);
     const all = await listPullRequests(me, { view: "all", q: "" });
     expect(all.items.map((i) => [i.number, i.executorName]).sort()).toEqual([[1, "Qyaqya"], [2, null]]);
+  });
+});
+
+describe("telling the person who was set", () => {
+  const told = () => prisma.prismNotification.findMany({ where: { kind: "executor" }, select: { userId: true, actorId: true, pullRequestId: true, noteId: true } });
+  it("tells the account behind the name once, and not when nothing changed or it was cleared", async () => {
+    await setExecutor(me.id, pr1, qya.id);
+    await setExecutor(me.id, pr1, qya.id);
+    await setExecutor(me.id, pr1, null);
+    expect(await told()).toEqual([{ userId: qya.id, actorId: me.id, pullRequestId: pr1, noteId: null }]);
+  });
+  it("tells nobody when people set themselves, or when the name has no account", async () => {
+    await setExecutor(me.id, pr1, me.id);
+    const free = await createExecutorPerson(me.id, { name: "No Account" });
+    if (!free.ok) throw new Error(free.reason);
+    await setExecutorRaw(me.id, pr2, free.person.id);
+    expect(await told()).toEqual([]);
   });
 });

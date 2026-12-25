@@ -16,7 +16,7 @@ const { LEASE_MS, MAX_DELIVERY_ATTEMPTS } = await import("./constants");
 const { grantLevelFor, readableRepositories } = await import("./scope");
 const { setRepositoryStatus } = await import("./repositories");
 const { reconcileOne, runReconciliation, upsertInstallation } = await import("./installations");
-const { sweepInbox } = await import("./process");
+const { prismTick, sweepInbox } = await import("./process");
 const { clearTokenCache } = await import("./github/app");
 const { setSetting, invalidateSettingsSnapshot } = await import("@/lib/settings");
 const { PKCS1_PEM } = await import("./testKeys");
@@ -304,6 +304,44 @@ describe("reconciliation: GitHub is the source of truth, not the webhooks", () =
   });
 });
 
+/** The App credentials as saved in Settings, for the paths that read them there. */
+async function saveCredentials() {
+  await setSetting("prism.github.app_id", creds.appId);
+  await setSetting("prism.github.private_key", Buffer.from(PKCS1_PEM).toString("base64"));
+}
+
+describe("the hourly tick", () => {
+  it("names the parts that failed, by code, and still runs the others", async () => {
+    await saveCredentials();
+    await setSetting("prism.enabled", true);
+    await setSetting("prism.github.account_login", "allofresh");
+    const r = await prismTick({ fetch: (async () => new Response("{}", { status: 401 })) as never });
+    expect(r.problems).toEqual(["reconcile: unauthorized"]);
+    expect(r.housekeeping).not.toBeNull();
+  });
+});
+
+describe("reconciliation asked for while one is running", () => {
+  it("waits for a fresh run that sees the change, shared by everyone who asked meanwhile", async () => {
+    await setSetting("prism.github.account_login", "allofresh");
+    const before = fakeGithub({ installations: [ghInst(9001)], repos: { "9001": [ghRepo(1, "wms")] } });
+    const after = fakeGithub({ installations: [ghInst(9001)], repos: { "9001": [ghRepo(1, "wms"), ghRepo(2, "mcs")] } });
+    const first = runReconciliation({ creds, fetch: before.f });
+    const late = [runReconciliation({ creds, fetch: after.f }), runReconciliation({ creds, fetch: after.f })]; // told about mcs while the first run was reading
+    expect(await first).toMatchObject({ ok: true, installations: 1 });
+    expect(await Promise.all(late)).toEqual([expect.objectContaining({ ok: true, installations: 1 }), expect.objectContaining({ ok: true, installations: 1 })]);
+    expect(await prisma.prismRepository.count({ where: { fullName: "allofresh/mcs" } })).toBe(1);
+    expect(after.seen.filter((s) => s.path === "/app/installations")).toHaveLength(1); // one run, not two
+  });
+  it("a failed run does not block the ones after it", async () => {
+    await setSetting("prism.github.account_login", "allofresh");
+    const bad = runReconciliation({ creds, fetch: (async () => new Response("{}", { status: 401 })) as never });
+    const good = runReconciliation({ creds, fetch: fakeGithub({ installations: [ghInst(9001)], repos: { "9001": [ghRepo(1, "wms")] } }).f });
+    expect((await bad).ok).toBe(false);
+    expect((await good).ok).toBe(true);
+  });
+});
+
 describe("webhook processing end to end (inbox -> state)", () => {
   const installationEvent = (action: string, extra: Record<string, unknown> = {}) => ({
     ...delivery("installation"),
@@ -324,6 +362,15 @@ describe("webhook processing end to end (inbox -> state)", () => {
     expect((await prisma.prismInstallation.findFirst())?.status).toBe("uninstalled");
     expect((await prisma.prismRepository.findFirst())?.status).toBe("removed");
     expect(await prisma.prismWebhookDelivery.count({ where: { status: "done" } })).toBe(1);
+  });
+  it("a late `suspend` delivery does not outlive the truth: GitHub is asked again, and says the installation is active", async () => {
+    await saveCredentials();
+    await setSetting("prism.github.account_login", "allofresh");
+    const gh = fakeGithub({ installations: [ghInst(9001)], repos: { "9001": [ghRepo(1, "wms")] } });
+    await runReconciliation({ creds, fetch: gh.f });
+    await inbox.recordDelivery(installationEvent("suspend"));
+    expect(await sweepInbox({ fetch: gh.f }, T0)).toMatchObject({ done: 1, failed: 0 });
+    expect((await prisma.prismInstallation.findFirst())?.status).toBe("active");
   });
   it("a delivery for an account that is not the trusted one is finished without effect", async () => {
     await setSetting("prism.github.account_login", "allofresh");

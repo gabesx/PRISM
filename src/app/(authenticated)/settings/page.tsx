@@ -12,7 +12,7 @@ import { requestOriginOf } from "@/lib/prism/docs/credentials";
 import { docsSetupStatus } from "@/lib/prism/docs/status";
 import { healthSnapshot } from "@/lib/prism/installations";
 import { prisma } from "@/lib/db";
-import { listExecutorPersonRows } from "@/lib/prism/pulls/executor";
+import { listExecutorPersonRows } from "@/lib/prism/pulls/executorPeople";
 import { getAllSettings } from "@/lib/settings";
 
 export const dynamic = "force-dynamic";
@@ -39,19 +39,18 @@ export default async function SettingsPage() {
       </div>
       <SettingsTabsShell
         integration={
-          <>
-          <GithubDocsSettingsForm
-            appId={String(settings["prism.github.app_id"] ?? "")}
-            privateKeySaved={Boolean(settings["prism.github.private_key"])}
-            webhookSecretSaved={Boolean(settings["prism.github.webhook_secret"])}
-            clientId={String(settings["prism.docs.client_id"] ?? "")}
-            userLinkEnabled={Boolean(settings["prism.docs.user_link_enabled"])}
-            clientSecretSaved={Boolean(settings["prism.docs.client_secret"])}
-            readOnly={false}
-            status={docsStatus ? <GithubDocsStatus status={docsStatus} /> : null}
-          />
-          <PrismSettings initialHealth={health} />
-          </>
+          <PrismSettings initialHealth={health}>
+            <GithubDocsSettingsForm
+              appId={String(settings["prism.github.app_id"] ?? "")}
+              privateKeySaved={Boolean(settings["prism.github.private_key"])}
+              webhookSecretSaved={Boolean(settings["prism.github.webhook_secret"])}
+              clientId={String(settings["prism.docs.client_id"] ?? "")}
+              userLinkEnabled={Boolean(settings["prism.docs.user_link_enabled"])}
+              clientSecretSaved={Boolean(settings["prism.docs.client_secret"])}
+              readOnly={false}
+              status={docsStatus ? <GithubDocsStatus status={docsStatus} /> : null}
+            />
+          </PrismSettings>
         }
         users={<ExecutorUsersSettings people={people} accounts={accounts} />}
         sidebar={<SidebarSettings hidden={cleanHidden(settings[SIDEBAR_HIDDEN_KEY])} />}

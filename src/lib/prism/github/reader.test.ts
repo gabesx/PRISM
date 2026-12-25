@@ -61,6 +61,15 @@ describe("PrismReader", () => {
     await r.rest("/repos/o/n/issues/1/comments?per_page=100&page=1");
     expect((f.mock.calls[0] as unknown as [string, RequestInit])[1].method ?? "GET").toBe("GET");
   });
+  it("reports a refused token (401), for both kinds of read, so its cached copy can be dropped; other failures do not", async () => {
+    const refused = vi.fn();
+    const make = (status: number) => new PrismReader("tok", { fetch: (async () => new Response("{}", { status })) as never, sleep: noSleep, onUnauthorized: refused });
+    await expect(make(403).rest("/repos/o/n/pulls/1/comments")).rejects.toMatchObject({ kind: "forbidden" });
+    expect(refused).not.toHaveBeenCalled();
+    await expect(make(401).rest("/repos/o/n/pulls/1/comments")).rejects.toMatchObject({ kind: "unauthorized" });
+    await expect(make(401).graphql("query Q { ok }", {})).rejects.toMatchObject({ kind: "unauthorized" });
+    expect(refused).toHaveBeenCalledTimes(2);
+  });
   it("counts every request and stops at its budget with a rate-limited error that carries no wait (so the caller resumes on the next tick)", async () => {
     const r = new PrismReader("tok", { fetch: (async () => ok([])) as never, sleep: noSleep, requestLimit: 2 });
     await r.rest("/repos/o/n/pulls/1/comments");

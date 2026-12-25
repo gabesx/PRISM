@@ -7,6 +7,6 @@ export default async function AuthenticatedLayout({ children }: { children: Reac
   const user = await getCurrentUser();
   if (!user) return <PrismNotice title="Open PRISM from the catalogue" body="PRISM could not tell who you are. Open it through the catalogue." />;
   return (
-    <AppShell userName={user.name}>{children}</AppShell>
+    <AppShell user={{ id: user.id, name: user.name }}>{children}</AppShell>
   );
 }

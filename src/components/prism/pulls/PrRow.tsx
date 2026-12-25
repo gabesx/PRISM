@@ -2,7 +2,8 @@ import Link from "next/link";
 import { GitMerge, GitPullRequest, GitPullRequestClosed, GitPullRequestDraft, MessageSquare } from "lucide-react";
 import { fromForView } from "@/lib/prism/pulls/http";
 import type { ListView, PrListItem } from "@/lib/prism/pulls/list";
-import { checkLabel, REVIEW_LABEL, stateLabel, timeAgo } from "./format";
+import { timeAgo } from "@/lib/prism/time";
+import { checkLabel, REVIEW_LABEL, stateLabel } from "./format";
 
 const TONE = { good: "bg-emerald-50 text-emerald-800", bad: "bg-red-50 text-red-800", wait: "bg-amber-50 text-amber-800", none: "bg-slate-100 text-slate-600" } as const;
 const REVIEW_TONE: Record<string, string> = { approved: "bg-emerald-50 text-emerald-800", changes_requested: "bg-red-50 text-red-800", commented: "bg-slate-100 text-slate-700", none: "bg-slate-100 text-slate-500" };
@@ -30,6 +31,12 @@ export default function PrRow({ item, view, now }: { item: PrListItem; view: Lis
           <Link href={`/prism/pull-requests/${item.id}?from=${fromForView(view)}`} className="font-medium text-slate-900 hover:text-indigo-700 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 rounded">
             {item.title}
           </Link>
+          {item.unseen && (
+            <span className="inline-flex items-center gap-1 text-xs text-slate-600">
+              <span aria-hidden="true" className="h-2 w-2 rounded-full bg-indigo-600" />
+              Updated since you opened it
+            </span>
+          )}
           {item.isDraft && item.state === "open" && <span className="rounded-full bg-slate-100 px-2 py-0.5 text-xs text-slate-600">Draft</span>}
           {item.labels.map((l) => (
             <span key={l.name} className="rounded-full border border-slate-200 bg-white px-2 py-0.5 text-xs text-slate-700">

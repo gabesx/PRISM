@@ -6,7 +6,8 @@ import { fileAnchor } from "@/lib/prism/pulls/diff";
 import { parseFilesParams } from "@/lib/prism/pulls/filesParams";
 
 vi.mock("next/link", () => ({ default: ({ href, children, ...r }: { href: string; children: React.ReactNode }) => <a href={href} {...r}>{children}</a> }));
-const { default: FilesView, planRender, LARGE_FILE_LINES, RENDER_BUDGET_LINES } = await import("./FilesView");
+const { default: FilesView } = await import("./FilesView");
+const { planRender, LARGE_FILE_LINES, RENDER_BUDGET_LINES } = await import("./renderPlan");
 
 const NOW = Date.parse("2026-11-08T12:00:00Z");
 const file = (path: string, patch: string | null, over: Partial<ChangedFile> = {}): ChangedFile => ({ path, anchor: fileAnchor(path), previousPath: null, status: "modified", additions: 1, deletions: 1, patch, patchDropped: false, ...over });
@@ -182,4 +183,23 @@ describe("planRender: large diffs are withheld until asked for", () => {
     expect(plan.get(a.anchor)!.withheld).toBe(false);
     expect(plan.get(b.anchor)).toMatchObject({ parsed: null, withheld: false });
   });
+});
+
+describe("FilesView: every line a comment can link to has its anchor", () => {
+  it("has the old and the new number of unchanged lines, and both sides of a changed pair, in both layouts, each once", () => {
+    const a = fileAnchor("src/a.ts");
+    for (const qs of ["", "view=split"]) {
+      const html = render([file("src/a.ts", P)], [], qs);
+      for (const id of ["L1", "R1", "L2", "R2", "L3", "R3"]) expect(html.split(`id="${a}${id}"`).length - 1, `${qs || "unified"} ${id}`).toBe(1);
+    }
+  });
+});
+
+describe("FilesView: Open in GitHub Docs", () => {
+  const links = (docsRepo: string | null) => {
+    const files = [file("docs/a b.md", P), file("gone.md", P, { status: "removed" }), file("src/a.ts", P)];
+    return renderToStaticMarkup(<FilesView id={5} data={{ list: { files, complete: true }, threads: [], headSha: "abc", cached: false }} params={parseFilesParams(new URLSearchParams())} from="list" now={NOW} docsRepo={docsRepo} />).match(/href="\/prism\/docs[^"]*"/g) ?? [];
+  };
+  it("links Markdown files at the commit shown, but not deleted ones or code", () => expect(links("77")).toEqual(['href="/prism/docs/77/docs/a%20b.md?ref=abc"']));
+  it("has no link when there is no repository to open them in (a fork)", () => expect(links(null)).toEqual([]));
 });
