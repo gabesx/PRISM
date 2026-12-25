@@ -58,7 +58,7 @@ describe("PrismLayout", () => {
       const tree = await render();
       expect(find(tree, "PrismNotice"), role).toHaveLength(0);
       const header = find(tree, "AppShell")[0];
-      expect(header.props.userName).toBe("Sam");
+      expect(header.props.user).toEqual({ id: 5, name: "Sam" });
     }
   });
   it("shows a notice instead of the shell while PRISM is switched off", async () => {

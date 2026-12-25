@@ -1,4 +1,5 @@
 import hljs from "highlight.js/lib/common";
+import { useId } from "react";
 import ReactMarkdown, { type Components } from "react-markdown";
 import rehypeSanitize, { defaultSchema } from "rehype-sanitize";
 import remarkGfm from "remark-gfm";
@@ -6,17 +7,43 @@ import { imageNote, safeLink } from "@/lib/prism/markdownSafety";
 import { MAX_TEXT } from "@/lib/prism/constants";
 
 // Renders untrusted GitHub Markdown (a server component: none of this ships to the browser). Defence in depth, in this order:
-//   1. react-markdown never interprets raw HTML (it is shown as text) and builds React elements, not an HTML string;
+//   1. raw HTML is never interpreted: it is turned into plain text before anything else sees it (remarkInert), and React elements are built, not an HTML string;
 //   2. rehype-sanitize (GitHub's own allow-list) removes anything not on that list, including every event handler and style attribute;
 //   3. our link rule: only http, https and mailto become links (lib/prism/markdownSafety.ts); our image rule: no image is ever loaded;
 //   4. code is highlighted with highlight.js, whose output is escaped HTML spans around the original text.
 
+const ID_PREFIX = defaultSchema.clobberPrefix ?? "user-content-"; // rehype-sanitize puts this before every id, so links to them need it too
 const schema = { ...defaultSchema, attributes: { ...defaultSchema.attributes, code: [...(defaultSchema.attributes?.code ?? []), ["className", /^language-[\w+#.-]{1,30}$/]] } };
+
+type MdNode = { type: string; value?: string; alt?: string | null; children?: MdNode[] };
+const PHRASING_PARENTS = new Set(["paragraph", "heading", "emphasis", "strong", "delete", "link", "linkReference", "tableCell"]);
+/** Raw HTML as the reader should see it: its source, as text. A comment is left out, as on GitHub (pull request templates are full of them), and <br> is a line break. */
+function htmlAsText(node: MdNode, inline: boolean): MdNode[] {
+  const source = (node.value ?? "").replace(/<!--[\s\S]*?-->/g, "").trim();
+  if (source === "") return [];
+  if (inline && /^<br\s*\/?>$/i.test(source)) return [{ type: "break" }];
+  const text: MdNode = { type: "text", value: source };
+  return [inline ? text : { type: "paragraph", children: [text] }];
+}
+function inert(node: MdNode, inLink: boolean) {
+  if (!node.children) return;
+  const linked = inLink || node.type === "link" || node.type === "linkReference";
+  node.children = node.children.flatMap((c) => {
+    if (c.type === "html") return htmlAsText(c, PHRASING_PARENTS.has(node.type));
+    // A picture inside a link (a badge) becomes the link's text: our note for a picture carries a link of its own, and a link cannot hold another.
+    if (linked && (c.type === "image" || c.type === "imageReference")) return [{ type: "text", value: `${imageNote(c.alt)} (not loaded)` }];
+    inert(c, linked);
+    return [c];
+  });
+}
+const remarkInert = () => (tree: MdNode) => inert(tree, false);
 
 const prose = "text-sm leading-6 text-slate-800 break-words [&>*:first-child]:mt-0 [&>*:last-child]:mb-0";
 
 const components: Components = {
-  a: ({ href, children }) => {
+  a: ({ href, id, children, "aria-label": label }) => {
+    // Only our own footnote links reach this point with a "#" address (see urlTransform below).
+    if (href?.startsWith("#")) return <a href={href} id={id} aria-label={label} className="text-indigo-700 underline hover:text-indigo-900">{children}</a>;
     const safe = safeLink(href);
     return safe ? (
       <a href={safe} target="_blank" rel="noopener noreferrer nofollow" className="text-indigo-700 underline hover:text-indigo-900">
@@ -73,9 +100,10 @@ const components: Components = {
 
 export default function Markdown({ children }: { children: string | null | undefined }) {
   const text = (children ?? "").slice(0, MAX_TEXT);
+  const notes = `n${useId().replace(/\W/g, "")}-`; // a page shows many comments: each one's footnotes need ids of their own
   return (
     <div className={prose}>
-      <ReactMarkdown remarkPlugins={[remarkGfm]} rehypePlugins={[[rehypeSanitize, schema]]} components={components} urlTransform={(u) => safeLink(u) ?? ""}>
+      <ReactMarkdown remarkPlugins={[remarkGfm, remarkInert]} remarkRehypeOptions={{ clobberPrefix: notes }} rehypePlugins={[[rehypeSanitize, schema]]} components={components} urlTransform={(u) => (u.startsWith(`#${notes}`) ? `#${ID_PREFIX}${u.slice(1)}` : safeLink(u) ?? "")}>
         {text}
       </ReactMarkdown>
     </div>

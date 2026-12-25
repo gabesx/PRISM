@@ -1,6 +1,6 @@
 import { NextRequest } from "next/server";
 import { json, parseId, prismGate, readJson } from "@/lib/prism/gate";
-import { createExecutorPerson, PERSON_ERRORS } from "@/lib/prism/pulls/executor";
+import { createExecutorPerson, PERSON_ERRORS } from "@/lib/prism/pulls/executorPeople";
 
 // Add a person to the executors list (Settings > Users): free text ({ name }) or an account ({ userId }). Needs prism_manage.
 export async function POST(req: NextRequest) {

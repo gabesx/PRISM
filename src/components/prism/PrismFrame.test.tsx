@@ -22,6 +22,9 @@ describe("PrismFrame", () => {
   it("does not treat a look-alike path as Docs", () => {
     expect(html("/prism/docsx")).toContain("SIDEBAR");
   });
+  it("stacks on a small screen with the sidebar at its own height: the spare height goes to the content", () => {
+    expect(html("/prism")).toMatch(/class="sb-grid[^"]*max-lg:grid-rows-\[auto_1fr\]/);
+  });
   // A11Y-05: the first Tab stop skips the sidebar and lands on <main> (WCAG 2.4.1).
   it("starts with a skip link to the main region, on every layout", () => {
     for (const p of ["/prism", "/prism/docs/42"]) {

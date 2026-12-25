@@ -15,7 +15,7 @@ describe("page titles", () => {
   const files = pages(root).filter((f) => f !== join(root, "page.tsx")); // the root page only redirects
   it("finds the pages", () => expect(files.length).toBeGreaterThanOrEqual(12));
   it.each(files.map((f) => [f.slice(root.length), f]))("%s sets a title", (_name, f) => {
-    expect(readFileSync(f, "utf8")).toMatch(/export (const metadata|async function generateMetadata)/);
+    expect(readFileSync(f, "utf8")).toMatch(/export (const (metadata|generateMetadata)|async function generateMetadata)/);
   });
   it("the root layout has a title template", () => {
     expect(readFileSync(join(root, "layout.tsx"), "utf8")).toMatch(/template:\s*"%s · PRISM"/);

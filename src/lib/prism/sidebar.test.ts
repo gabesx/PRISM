@@ -9,7 +9,7 @@ describe("cleanHidden", () => {
   it("treats anything that is not a list as nothing hidden", () => {
     for (const v of [null, undefined, "authored", {}, 5]) expect(cleanHidden(v)).toEqual([]);
   });
-  it("by default only Pull Request List, Authored by me and GitHub Docs are shown, and the stored default agrees", () => {
+  it("by default Assigned to me and Review Request are hidden, and the stored default agrees", () => {
     expect(DEFAULT_HIDDEN).toEqual(["assigned", "review-requests"]);
     expect(readFileSync("src/lib/settings.ts", "utf8")).toContain('"prism.sidebar_hidden": ["assigned", "review-requests"]');
   });
