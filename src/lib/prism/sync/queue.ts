@@ -81,13 +81,28 @@ export async function release(item: QueueItem, until: Date): Promise<boolean> {
   return r.count === 1;
 }
 
+/** Given up on: every attempt used, and no worker still busy with the last one. */
+const deadWhere = (now: Date) => ({ attempts: { gte: QUEUE_MAX_ATTEMPTS }, OR: [{ leaseToken: null }, { leaseExpiresAt: { lt: now } }] });
+
+/** Dead letters per repository. */
+export async function deadByRepository(now: Date = new Date()): Promise<Map<number, number>> {
+  const rows = await prisma.prismSyncQueueItem.groupBy({ by: ["repositoryId"], where: deadWhere(now), _count: { _all: true } });
+  return new Map(rows.map((r) => [r.repositoryId, r._count._all]));
+}
+
+/** Put the dead letters of one repository (or of all) back in line, due now with all their attempts. Returns how many. */
+export async function retryDead(repositoryId: number | null, now: Date = new Date()): Promise<number> {
+  const r = await prisma.prismSyncQueueItem.updateMany({ where: { ...deadWhere(now), ...(repositoryId === null ? {} : { repositoryId }) }, data: { attempts: 0, availableAt: now, leaseToken: null, leaseExpiresAt: null, lastError: null } });
+  return r.count;
+}
+
 export type QueueStats = { pending: number; inFlight: number; dead: number; oldestPendingSeconds: number | null };
 
 export async function stats(now: Date = new Date()): Promise<QueueStats> {
   const [pending, inFlight, dead, oldest] = await Promise.all([
     prisma.prismSyncQueueItem.count({ where: { attempts: { lt: QUEUE_MAX_ATTEMPTS }, OR: [{ leaseToken: null }, { leaseExpiresAt: { lt: now } }] } }),
     prisma.prismSyncQueueItem.count({ where: { leaseToken: { not: null }, leaseExpiresAt: { gte: now } } }),
-    prisma.prismSyncQueueItem.count({ where: { attempts: { gte: QUEUE_MAX_ATTEMPTS } } }),
+    prisma.prismSyncQueueItem.count({ where: deadWhere(now) }),
     prisma.prismSyncQueueItem.findFirst({ where: { attempts: { lt: QUEUE_MAX_ATTEMPTS } }, orderBy: { enqueuedAt: "asc" }, select: { enqueuedAt: true } }),
   ]);
   return { pending, inFlight, dead, oldestPendingSeconds: oldest ? Math.max(0, Math.floor((now.getTime() - oldest.enqueuedAt.getTime()) / 1000)) : null };

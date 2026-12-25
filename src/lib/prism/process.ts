@@ -54,7 +54,6 @@ async function handleInstallationEvent(row: ClaimedDelivery, deps: ProcessDeps):
     // Permissions are re-read from GitHub by the reconciliation below; keep what we have until then.
     permissions: JSON.parse((await prisma.prismInstallation.findUnique({ where: { githubId: BigInt(inst.id) }, select: { permissions: true } }))?.permissions ?? "{}"),
   });
-  if (suspended) return;
 
   // Re-read the truth from GitHub: the installation list (with its permissions) and every repository list. Failing here throws, so the delivery
   // is retried by a later pass instead of being marked done on the strength of a payload alone.
@@ -124,15 +123,27 @@ export async function sweepInbox(deps: ProcessDeps = {}, now: Date = new Date())
 
 /**
  * The hourly tick (cron): drain the inbox, reconcile installations and repositories with GitHub, run the pull request passes (backfill, incremental,
- * nightly sweep: only while sync is on), and housekeeping (retention purge, orphan checks, dead letters, old deliveries). Each part is independent.
+ * nightly sweep: only while sync is on), and housekeeping (retention purge, orphan checks, dead letters, old deliveries). Each part is independent: one that
+ * fails is named in `problems` (short codes, for the scheduler to log) and the others still run.
  */
 export async function prismTick(deps: ProcessDeps = {}, now: Date = new Date()) {
   // Dark until an administrator switches PRISM on: no GitHub call, nothing processed (intake is closed too, so there is nothing new to drain).
-  if (!(await prismEnabled())) return { sweep: { claimed: 0, done: 0, failed: 0, pruned: 0 } as SweepResult, reconcile: { ok: true, error: "disabled" as string | null }, pruned: 0, sync: null, housekeeping: null };
-  const sweep = await sweepInbox(deps, now).catch((): SweepResult => ({ claimed: 0, done: 0, failed: 0, pruned: 0 }));
-  const reconcile = await runReconciliationFromEnv(deps.fetch).catch(() => ({ ok: false, error: "error" as string | null }));
-  const pruned = await pruneDeliveries(now).catch(() => 0);
-  const sync = await syncHourlyTick(deps.fetch).catch(() => null);
-  const keeping = await housekeeping(now).catch(() => null);
-  return { sweep, reconcile: { ok: reconcile.ok, error: reconcile.error }, pruned, sync, housekeeping: keeping };
+  if (!(await prismEnabled())) return { sweep: { claimed: 0, done: 0, failed: 0, pruned: 0 } as SweepResult, reconcile: { ok: true, error: "disabled" as string | null }, pruned: 0, sync: null, housekeeping: null, problems: [] as string[] };
+  const problems: string[] = [];
+  const part = async <T, F>(name: string, run: () => Promise<T>, fallback: F): Promise<T | F> => {
+    try {
+      return await run();
+    } catch (e) {
+      problems.push(`${name}: ${failureCode(e)}`);
+      return fallback;
+    }
+  };
+  const sweep = await part("inbox", () => sweepInbox(deps, now), { claimed: 0, done: 0, failed: 0, pruned: 0 } as SweepResult);
+  const reconcile = await part("reconcile", () => runReconciliationFromEnv(deps.fetch), null);
+  if (reconcile && !reconcile.ok) problems.push(`reconcile: ${reconcile.error ?? "error"}`);
+  const pruned = await part("old deliveries", () => pruneDeliveries(now), 0);
+  const sync = await part("sync", () => syncHourlyTick(deps.fetch), null);
+  for (const p of sync?.passes ?? []) if (p.status === "failed") problems.push(`sync of repository ${p.repositoryId}: ${p.error ?? "error"}`);
+  const keeping = await part("housekeeping", () => housekeeping(now), null);
+  return { sweep, reconcile: { ok: reconcile?.ok ?? false, error: reconcile ? reconcile.error : "error" }, pruned, sync, housekeeping: keeping, problems };
 }

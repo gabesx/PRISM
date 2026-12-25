@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { clientIp } from "@/lib/clientIp";
 import { hitRateLimit } from "@/lib/rateLimit";
+import { readBodyUpTo } from "@/lib/requestBody";
 import { parseCspReports } from "@/lib/cspReport";
 
 // Receives CSP violation reports (SEC-01 report-only phase). Browsers send them without a session, so this route is deliberately outside the
@@ -12,13 +13,11 @@ const done = () => new NextResponse(null, { status: 204, headers: { "Cache-Contr
 export async function POST(req: NextRequest) {
   const limited = await hitRateLimit(`csp-report:${clientIp(req)}`, 60, 60);
   if (!limited.allowed) return done();
-  const declared = Number(req.headers.get("content-length") ?? "0");
-  if (Number.isFinite(declared) && declared > MAX_BYTES) return done();
-  const raw = await req.text();
-  if (raw.length > MAX_BYTES) return done();
+  const raw = await readBodyUpTo(req, MAX_BYTES);
+  if (!raw) return done();
   let body: unknown;
   try {
-    body = JSON.parse(raw);
+    body = JSON.parse(raw.toString("utf8"));
   } catch {
     return done();
   }

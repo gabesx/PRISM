@@ -1,6 +1,6 @@
 import { createPrivateKey, randomBytes } from "node:crypto";
 import { afterAll, beforeEach, describe, expect, it } from "vitest";
-import { PURGE_AFTER_DAYS, QUEUE_MAX_ATTEMPTS } from "../constants";
+import { MINUTE_BACKFILL_BUDGET, MINUTE_REQUEST_BUDGET, PURGE_AFTER_DAYS, QUEUE_MAX_ATTEMPTS, SYNC_PAGE_SIZE } from "../constants";
 import type { ClaimedDelivery } from "../inbox";
 import { FakeGithub, FIXTURE_BASE, iso, PHASE_B_PERMISSIONS_JSON, pr } from "./testGithub";
 
@@ -16,9 +16,12 @@ const { setSetting, invalidateSettingsSnapshot } = await import("@/lib/settings"
 const { PKCS1_PEM } = await import("../testKeys");
 const store = await import("./store");
 const queue = await import("./queue");
-const engine = await import("./engine");
-const { purgeInaccessible, purgeOrphanChecks } = await import("./purge");
-const { syncStatus } = await import("./status");
+const engine = { ...(await import("./engine")), ...(await import("./worker")) };
+const { pruneSyncRuns, purgeInaccessible, purgeOrphanChecks } = await import("./purge");
+const { insightCoverage, syncStatus } = await import("./status");
+const { requestRefresh } = await import("./refresh");
+const { retryFailed } = await import("./retry");
+const { listSyncRuns } = await import("./runs");
 const { processDelivery } = await import("../process");
 const { setRepositoryStatus } = await import("../repositories");
 const { healthSnapshot } = await import("../installations");
@@ -93,6 +96,20 @@ describe("store: idempotent, monotonic, replacing", () => {
     await store.upsertPullRequest(repoId, mapPullRequest(failing)!);
     expect((await prisma.prismPullRequest.findFirst())!.checkState).toBe("failure");
     expect((await prisma.prismCheck.findMany()).map((c) => c.conclusion)).toEqual(["failure"]); // the set is replaced, not appended
+  });
+  it("simultaneous writes of one pull request wait for each other: the second neither fails nor puts an older copy on top", async () => {
+    await world();
+    let older: Promise<unknown> = Promise.resolve();
+    // Another worker is half way through storing the newer copy (its lock taken, its row not committed yet) when the older copy arrives.
+    await prisma.$transaction(async (tx) => {
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(${repoId}::int, 1::int)`;
+      const newer = mapPullRequest(pr(1, { title: "newer", updatedAt: iso(0) }))!;
+      await tx.prismPullRequest.create({ data: { repositoryId: repoId, ...newer.pr } });
+      older = store.upsertPullRequest(repoId, mapPullRequest(pr(1, { title: "older", updatedAt: iso(-5) }))!).catch((e: unknown) => e);
+      await new Promise((r) => setTimeout(r, 300)); // long enough for it to have read, had it not waited
+    });
+    expect(await older).toMatchObject({ stale: true, created: false });
+    expect((await prisma.prismPullRequest.findMany()).map((p) => p.title)).toEqual(["newer"]);
   });
   it("a review that changes state (dismissed) is updated in place", async () => {
     await world();
@@ -291,6 +308,81 @@ describe("engine: backfill, incremental, sweep, queue", () => {
     const resumed = await engine.hourlySync(deps({ now: () => after.getTime() }));
     expect(resumed.passes[0].status).toBe("ok");
   });
+  it("a read GitHub could not complete never deletes a pull request or the PRISM-only data on it; it is retried, and a real NOT_FOUND does delete", async () => {
+    await world();
+    gh.add(FULL, pr(1));
+    await engine.hourlySync(deps());
+    const held = (await prisma.prismPullRequest.findFirst({ where: { number: 1 } }))!;
+    await prisma.prismPrNote.create({ data: { pullRequestId: held.id, body: "exists nowhere else" } });
+    await queue.enqueue(repoId, [1], "webhook", { delayMs: 0, now: new Date(Date.now() - 1000) });
+    gh.partialError = "SERVICE_UNAVAILABLE";
+    expect(await engine.processQueue(deps())).toMatchObject({ claimed: 1, done: 0, failed: 1 });
+    expect(await prisma.prismPrNote.count({ where: { pullRequestId: held.id } })).toBe(1);
+    expect((await qrows())[0]).toMatchObject({ lastError: "server", attempts: 1 });
+    gh.partialError = null;
+    gh.remove(FULL, 1);
+    await prisma.prismSyncQueueItem.updateMany({ data: { availableAt: new Date(Date.now() - 1000) } });
+    expect(await engine.processQueue(deps())).toMatchObject({ done: 1 });
+    expect(await prCount()).toBe(0);
+  });
+  it("a pass that is cut short still queues the conversations of the pages it stored (the next pass would see nothing changed)", async () => {
+    await world();
+    gh.add(FULL, ...openPrs(30)); // two pages
+    await engine.hourlySync(deps()); // backfill
+    for (let i = 0; i < 4; i++) await engine.processQueue(deps(), 50);
+    await engine.hourlySync(deps()); // sweep
+    for (let i = 0; i < 4; i++) await engine.processQueue(deps(), 50);
+    expect(await qrows()).toEqual([]);
+    gh.replace(FULL, pr(3, { updatedAt: iso(0) }));
+    const real = gh.fetch;
+    let lists = 0;
+    // the first page is answered, everything after it is refused with a long wait
+    const cut = (async (u: string, init?: RequestInit) => (String(init?.body ?? "").includes("PrismPullRequests") && ++lists > 1 ? new Response("{}", { status: 429, headers: { "retry-after": "3000" } }) : real(u, init))) as never;
+    const r = await engine.hourlySync(deps({ fetch: cut }));
+    expect(r.passes[0]).toMatchObject({ kind: "incremental", status: "paused" });
+    expect((await qrows()).map((q) => q.prNumber)).toEqual([3]);
+  });
+  it("a database failure in one repository is reported and does not cost the others their pass", async () => {
+    await world(PHASE_B_PERMISSIONS_JSON, { other: true });
+    gh.add(FULL, pr(1));
+    gh.add(OTHER, pr(1));
+    const real = gh.fetch;
+    // the repository row disappears while its first page is being read: the writes, and recording the error, both fail
+    const vanish = (async (u: string, init?: RequestInit) => {
+      if (String(init?.body ?? "").includes('"name":"repo"')) await prisma.prismRepository.deleteMany({ where: { id: repoId } });
+      return real(u, init);
+    }) as never;
+    const r = await engine.hourlySync(deps({ fetch: vanish }));
+    expect(r.passes.map((p) => [p.repositoryId, p.status])).toEqual([[repoId, "failed"], [otherId, "ok"]]);
+    expect(await prCount(otherId)).toBe(1);
+  });
+  it("each repository's lease starts when its own turn does, however long the ones before it took", async () => {
+    await world(PHASE_B_PERMISSIONS_JSON, { other: true });
+    gh.add(FULL, pr(1));
+    gh.add(OTHER, pr(1));
+    let t = Date.now();
+    let leftMs = 0;
+    const real = gh.fetch;
+    const slow = (async (u: string, init?: RequestInit) => {
+      const body = String(init?.body ?? "");
+      if (body.includes('"name":"repo"') && body.includes("PrismPullRequests")) t += 11 * 60_000; // longer than a lease
+      if (body.includes('"name":"other"') && leftMs === 0) leftMs = (await prisma.prismSyncState.findFirst({ where: { repositoryId: otherId } }))!.runLeaseExpiresAt!.getTime() - t;
+      return real(u, init);
+    }) as never;
+    await engine.hourlySync(deps({ fetch: slow, now: () => t }));
+    expect(leftMs).toBe(10 * 60_000);
+  });
+  it("a token GitHub refuses is not used again: the retry mints a new one", async () => {
+    await world();
+    gh.add(FULL, pr(1));
+    await queue.enqueue(repoId, [1], "webhook", { delayMs: 0, now: new Date(Date.now() - 1000) });
+    gh.failWith = { status: 401 };
+    expect(await engine.processQueue(deps())).toMatchObject({ failed: 1 });
+    gh.failWith = null;
+    await prisma.prismSyncQueueItem.updateMany({ data: { availableAt: new Date(Date.now() - 1000) } });
+    expect(await engine.processQueue(deps())).toMatchObject({ done: 1 });
+    expect(gh.tokenRequests).toHaveLength(2);
+  });
   it("a refusal from GitHub (forbidden) is recorded by code and fails the queue item with that code, not a crash", async () => {
     await world();
     gh.add(FULL, pr(1));
@@ -366,7 +458,242 @@ describe("webhook events become dirty-queue hints", () => {
   });
 });
 
+describe("requestRefresh", () => {
+  const ago = (s: number) => new Date(Date.now() - s * 1000);
+  it("puts the pull request first in the queue, due at once, even over a pending retry", async () => {
+    await world();
+    await store.upsertPullRequest(repoId, mapPullRequest(pr(1))!);
+    await queue.enqueue(repoId, [1], "backfill", { delayMs: 3_600_000 });
+    expect(await requestRefresh(repoId, 1)).toEqual({ status: "queued" });
+    expect((await qrows())[0]).toMatchObject({ priority: 1 });
+    expect((await qrows())[0].availableAt.getTime()).toBeLessThanOrEqual(Date.now());
+  });
+  it("waits a minute after the last refresh, and says how long", async () => {
+    await world();
+    const { id } = await store.upsertPullRequest(repoId, mapPullRequest(pr(1))!);
+    await prisma.prismPullRequest.update({ where: { id }, data: { conversationSyncedAt: ago(20) } });
+    const r = await requestRefresh(repoId, 1);
+    expect(r).toMatchObject({ status: "cooldown" });
+    expect((r as { retryAfterSeconds: number }).retryAfterSeconds).toBeGreaterThan(30);
+    expect((r as { retryAfterSeconds: number }).retryAfterSeconds).toBeLessThanOrEqual(40);
+    expect(await qrows()).toEqual([]);
+    await prisma.prismPullRequest.update({ where: { id }, data: { conversationSyncedAt: ago(61) } });
+    expect(await requestRefresh(repoId, 1)).toEqual({ status: "queued" });
+  });
+  it("is unavailable while GitHub asked for a pause, for an unknown pull request or a repository that is not onboarded, and while sync is off", async () => {
+    await world();
+    await store.upsertPullRequest(repoId, mapPullRequest(pr(1))!);
+    await prisma.prismSyncState.create({ data: { repositoryId: repoId, pausedUntil: ago(-60) } });
+    expect(await requestRefresh(repoId, 1)).toEqual({ status: "unavailable", reason: "paused" });
+    await prisma.prismSyncState.updateMany({ data: { pausedUntil: null } });
+    expect(await requestRefresh(repoId, 99)).toEqual({ status: "unavailable", reason: "not_found" });
+    await prisma.prismRepository.update({ where: { id: repoId }, data: { status: "disabled" } });
+    expect(await requestRefresh(repoId, 1)).toEqual({ status: "unavailable", reason: "not_found" });
+    await setSetting("prism.sync_enabled", false);
+    expect(await requestRefresh(repoId, 1)).toEqual({ status: "unavailable", reason: "sync_off" });
+    expect(await qrows()).toEqual([]);
+  });
+});
+
+describe("the minute pass", () => {
+  const due = (numbers: number[]) => queue.enqueue(repoId, numbers, "webhook", { delayMs: 0, now: new Date(Date.now() - 1000) });
+  it("starts and finishes the backfill of a new repository without waiting for the hour, and records the pass", async () => {
+    await world();
+    gh.add(FULL, ...openPrs(3));
+    const r = await engine.minuteSync(deps());
+    expect(r.passes).toMatchObject([{ repositoryId: repoId, kind: "backfill", status: "ok", prCount: 3 }]);
+    expect((await syncStatus()).repositories[0]).toMatchObject({ backfillComplete: true, pullRequests: 3 });
+    expect((await engine.minuteSync(deps())).passes).toEqual([]); // complete: the hourly pass takes over
+    expect(await prisma.prismSyncRun.count()).toBe(1);
+  });
+  it("keeps one minute's backfill within its share of requests, all repositories together, and goes on the next minute", async () => {
+    await world(PHASE_B_PERMISSIONS_JSON, { other: true });
+    gh.add(FULL, ...openPrs(SYNC_PAGE_SIZE * (MINUTE_BACKFILL_BUDGET + 2)));
+    gh.add(OTHER, pr(1));
+    const first = await engine.minuteSync(deps());
+    expect(first.passes).toMatchObject([{ repositoryId: repoId, status: "partial", requests: MINUTE_BACKFILL_BUDGET }]);
+    expect(gh.graphqlCalls).toHaveLength(MINUTE_BACKFILL_BUDGET);
+    await prisma.prismSyncQueueItem.deleteMany({}); // only the listing matters here
+    const second = await engine.minuteSync(deps());
+    expect(second.passes.map((p) => [p.repositoryId, p.status])).toEqual([[repoId, "ok"], [otherId, "ok"]]);
+  }, 60_000);
+  it("refreshes more than one batch a minute, and stops at the requests one minute may make", async () => {
+    await world();
+    await prisma.prismSyncState.create({ data: { repositoryId: repoId, backfillComplete: true } });
+    gh.add(FULL, ...openPrs(40));
+    await due(openPrs(40).map((p) => p.number));
+    const r = await engine.minuteSync(deps());
+    expect(r.queue.done).toBe(MINUTE_REQUEST_BUDGET / 3); // a pull request takes three: itself, its comments, its review comments
+    expect(gh.graphqlCalls.length + gh.restPaths.length).toBe(MINUTE_REQUEST_BUDGET);
+    const left = await qrows();
+    expect(left).toHaveLength(20);
+    expect(left.every((q) => q.attempts === 0 && q.leaseToken === null)).toBe(true);
+  });
+  it("leaves a paused backfill and one that failed alone, and does not touch one another pass is on", async () => {
+    await world();
+    gh.add(FULL, pr(1));
+    const set = (data: object) => prisma.prismSyncState.upsert({ where: { repositoryId: repoId }, create: { repositoryId: repoId, ...data }, update: data });
+    await set({ status: "paused", pausedUntil: new Date(Date.now() + 60_000) });
+    expect((await engine.minuteSync(deps())).passes).toEqual([]);
+    await set({ status: "error", pausedUntil: null });
+    expect((await engine.minuteSync(deps())).passes).toEqual([]);
+    await set({ status: "backfilling", runLeaseToken: "someone", runLeaseExpiresAt: new Date(Date.now() + 60_000) });
+    expect((await engine.minuteSync(deps())).passes).toEqual([]);
+    expect(gh.graphqlCalls).toHaveLength(0);
+  });
+});
+
+describe("retry and history", () => {
+  const dead = (repositoryId: number, prNumber: number, extra: object = {}) => prisma.prismSyncQueueItem.create({ data: { repositoryId, prNumber, reason: "webhook", priority: 1, attempts: QUEUE_MAX_ATTEMPTS, availableAt: new Date(Date.now() + 3_000_000), lastError: "server", ...extra } });
+  const failedDelivery = () => prisma.prismWebhookDelivery.create({ data: { deliveryId: `d-${tag}`, event: "pull_request", payload: "{}", payloadSha256: "0".repeat(64), status: "failed", attempts: 5, processedAt: new Date(), lastError: "error" } });
+  it("counts the dead letters of each repository, not one whose last attempt is still running", async () => {
+    await world(PHASE_B_PERMISSIONS_JSON, { other: true });
+    await dead(repoId, 1);
+    await dead(repoId, 2);
+    await dead(repoId, 3, { leaseToken: "busy", leaseExpiresAt: new Date(Date.now() + 60_000) });
+    const s = await syncStatus();
+    expect(s.repositories.map((r) => [r.fullName, r.deadLetters])).toEqual([[OTHER, 0], [FULL, 2]]);
+    expect(s.queue.dead).toBe(2);
+  });
+  it("one repository: its dead letters are due again at once, a stopped backfill goes on, and everything else is left alone", async () => {
+    await world(PHASE_B_PERMISSIONS_JSON, { other: true });
+    await dead(repoId, 1);
+    await dead(otherId, 1);
+    await failedDelivery();
+    await prisma.prismSyncState.create({ data: { repositoryId: repoId, status: "error", lastErrorCode: "server" } });
+    gh.add(FULL, pr(1));
+    gh.add(OTHER, pr(1));
+    expect(await retryFailed(repoId)).toEqual({ status: "queued", pullRequests: 1, deliveries: 0 });
+    expect((await prisma.prismWebhookDelivery.findFirst())!.status).toBe("failed");
+    expect((await syncStatus()).repositories.map((x) => [x.fullName, x.deadLetters])).toEqual([[OTHER, 1], [FULL, 0]]);
+    const r = await engine.minuteSync(deps({ now: () => Date.now() + 10 }));
+    expect(r.queue).toMatchObject({ claimed: 1, done: 1 });
+    expect(r.passes.find((p) => p.repositoryId === repoId)).toMatchObject({ kind: "backfill", status: "ok" });
+  });
+  it("everything: the dead letters of all repositories and the failed webhook deliveries", async () => {
+    await world(PHASE_B_PERMISSIONS_JSON, { other: true });
+    await dead(repoId, 1);
+    await dead(otherId, 1);
+    await failedDelivery();
+    expect(await retryFailed(null)).toEqual({ status: "queued", pullRequests: 2, deliveries: 1 });
+    expect(await prisma.prismWebhookDelivery.findFirst()).toMatchObject({ status: "received", attempts: 0, processedAt: null, lastError: null });
+  });
+  it("is refused while sync is off and for a repository that is not onboarded, and changes nothing then", async () => {
+    await world();
+    await dead(repoId, 1);
+    await prisma.prismRepository.update({ where: { id: repoId }, data: { status: "disabled" } });
+    expect(await retryFailed(repoId)).toEqual({ status: "unavailable", reason: "not_found" });
+    await setSetting("prism.sync_enabled", false);
+    expect(await retryFailed(null)).toEqual({ status: "unavailable", reason: "sync_off" });
+    expect((await qrows())[0].attempts).toBe(QUEUE_MAX_ATTEMPTS);
+  });
+  it("lists the passes newest first, page by page, of one repository or of all", async () => {
+    await world(PHASE_B_PERMISSIONS_JSON, { other: true });
+    for (let i = 0; i < 5; i++) await prisma.prismSyncRun.create({ data: { repositoryId: i % 2 ? otherId : repoId, kind: "incremental", status: "ok", startedAt: new Date(), prCount: i } });
+    const first = await listSyncRuns({ limit: 3 });
+    expect(first.runs.map((r) => [r.prCount, r.repository])).toEqual([[4, FULL], [3, OTHER], [2, FULL]]);
+    const second = await listSyncRuns({ limit: 3, beforeId: first.nextBeforeId! });
+    expect(second.runs.map((r) => r.prCount)).toEqual([1, 0]);
+    expect(second.nextBeforeId).toBeNull();
+    expect(await listSyncRuns({ limit: 2, repositoryId: otherId })).toMatchObject({ runs: [{ prCount: 3 }, { prCount: 1 }], nextBeforeId: null });
+  });
+});
+
+describe("notifications that come from GitHub", () => {
+  const NOW = new Date(FIXTURE_BASE);
+  const RECENT = iso(-0.1);
+  let people: { reviewer: number; author: number };
+  const link = async (name: string, githubUserId: number, extra: object = {}) => {
+    const user = await prisma.user.create({ data: { name, email: `${name}-${tag}@sync-notify.test`, ...extra } });
+    await prisma.prismGithubConnection.create({ data: { userId: user.id, githubUserId: BigInt(githubUserId), githubLogin: name, accessTokenEnc: "x" } });
+    return user.id;
+  };
+  const asked = (...ids: number[]): Parameters<typeof pr>[1] => ({ reviewRequests: { nodes: ids.map((id) => ({ requestedReviewer: { __typename: "User", login: `r${id}`, databaseId: id } })) } });
+  const checks = (state: string, node = pr(1, { updatedAt: RECENT })) => {
+    node.headCommit!.nodes![0]!.commit!.statusCheckRollup = { state, contexts: { totalCount: 0, nodes: [] } };
+    return node;
+  };
+  const write = (node: ReturnType<typeof pr>) => store.upsertPullRequest(repoId, mapPullRequest(node)!, NOW);
+  const sent = async () => (await prisma.prismNotification.findMany({ orderBy: { id: "asc" } })).map((n) => [n.kind, n.userId]);
+  const removeUsers = () => prisma.user.deleteMany({ where: { email: { endsWith: "@sync-notify.test" } } });
+  const ready = () => prisma.prismSyncState.create({ data: { repositoryId: repoId, backfillComplete: true } });
+  beforeEach(async () => {
+    await removeUsers();
+    await world();
+    people = { reviewer: await link("rev", 71), author: await link("author", 11) }; // 11 wrote every pull request of the fixture
+    return async () => void (await removeUsers());
+  });
+
+  it("tells a requested reviewer once however often the pull request is read, and again when the review is requested again", async () => {
+    await ready();
+    const node = pr(1, { updatedAt: RECENT, ...asked(71) });
+    await write(node);
+    await write(node);
+    expect(await prisma.prismNotification.findMany()).toMatchObject([{ kind: "review_requested", userId: people.reviewer, noteId: null, actorId: null }]);
+    await write(pr(1, { updatedAt: RECENT })); // reviewed: GitHub takes the request away
+    await write(node);
+    expect(await sent()).toEqual([["review_requested", people.reviewer], ["review_requested", people.reviewer]]);
+  });
+  it("tells nobody about a team request, a person who is not linked, or an account that is inactive or deleted", async () => {
+    await ready();
+    await link("inactive", 72, { isActive: false });
+    await link("deleted", 73, { deletedAt: new Date() });
+    const node = pr(1, { updatedAt: RECENT, ...asked(72, 73, 99) });
+    node.reviewRequests!.nodes!.push({ requestedReviewer: { __typename: "Team", slug: "core", name: "core", databaseId: 71 } } as never);
+    await write(node);
+    expect((await prisma.prismPrPerson.findMany()).map((p) => p.role).sort()).toEqual(["requested_reviewer", "requested_reviewer", "requested_reviewer", "requested_team"]);
+    expect(await sent()).toEqual([]);
+  });
+  it("tells the author when checks fail: once per commit, however often they are run again, and again for a new commit", async () => {
+    await ready();
+    await write(checks("PENDING"));
+    expect(await sent()).toEqual([]);
+    for (const s of ["FAILURE", "FAILURE", "PENDING", "ERROR"]) await write(checks(s));
+    expect(await sent()).toEqual([["checks_failed", people.author]]);
+    const next = pr(1, { updatedAt: RECENT, headRefOid: "f".repeat(40) });
+    next.headCommit!.nodes![0]!.commit!.oid = "f".repeat(40);
+    await write(checks("FAILURE", next));
+    expect(await sent()).toHaveLength(2);
+  });
+  it("says nothing during the backfill, nor afterwards about what the backfill already stored", async () => {
+    gh.add(FULL, checks("FAILURE", pr(1, { updatedAt: RECENT, ...asked(71) })));
+    const at = deps({ now: () => FIXTURE_BASE });
+    expect((await engine.minuteSync(at)).passes).toMatchObject([{ kind: "backfill", status: "ok" }]);
+    expect((await engine.minuteSync(at)).queue).toMatchObject({ done: 1 }); // the conversation refresh the backfill asked for
+    await engine.hourlySync(at); // the first sweep
+    expect(await sent()).toEqual([]);
+    gh.replace(FULL, checks("FAILURE", pr(1, { updatedAt: RECENT, ...asked(71, 11) }))); // now there is news: the same pass does notify
+    await engine.hourlySync(at);
+    expect(await sent()).toEqual([["review_requested", people.author]]);
+  });
+  it("says nothing about a pull request GitHub has not updated for a day, or one that is closed", async () => {
+    await ready();
+    await write(checks("FAILURE", pr(1, { updatedAt: iso(-1.1), ...asked(71) })));
+    await write(checks("FAILURE", pr(2, { updatedAt: RECENT, state: "CLOSED", closedAt: RECENT, ...asked(71) })));
+    expect(await sent()).toEqual([]);
+  });
+});
+
+describe("insightCoverage", () => {
+  it("claims completeness only once the backfill has finished, from its cutoff on", async () => {
+    await world();
+    const none = { repositoryId: repoId, fullName: FULL, backfillComplete: false, completeFrom: null, lastSuccessAt: null };
+    expect(await insightCoverage([repoId])).toEqual([none]);
+    const cutoff = new Date("2026-05-01T00:00:00.000Z");
+    await prisma.prismSyncState.create({ data: { repositoryId: repoId, backfillCutoff: cutoff } });
+    expect(await insightCoverage([repoId])).toEqual([none]);
+    await prisma.prismSyncState.updateMany({ data: { backfillComplete: true, lastSuccessAt: cutoff } });
+    expect(await insightCoverage([repoId])).toEqual([{ ...none, backfillComplete: true, completeFrom: cutoff.toISOString(), lastSuccessAt: cutoff.toISOString() }]);
+  });
+});
+
 describe("retention and revocation", () => {
+  it("sync run history goes after 30 days, newer runs stay", async () => {
+    await world();
+    for (const days of [1, 29, 31]) await prisma.prismSyncRun.create({ data: { repositoryId: repoId, kind: "sweep", status: "ok", startedAt: new Date(Date.now() - days * 86_400_000) } });
+    expect(await pruneSyncRuns()).toBe(1);
+    expect(await prisma.prismSyncRun.count()).toBe(2);
+  });
   it("disabling a repository ends its refreshes at once; its data is purged after 30 days (only its own), audited; onboarding again clears the clock", async () => {
     await world(PHASE_B_PERMISSIONS_JSON, { other: true });
     const admin = await prisma.user.create({ data: { name: "Admin", email: `prism-sync-${tag}@test.local`, role: "admin" } });
@@ -423,6 +750,15 @@ describe("status and health", () => {
     expect(h.sync.enabled).toBe(true);
     expect(h.installations[0]).toMatchObject({ permissionSet: "B", permissionDrift: [] });
     expect(h.state).toBe("ok");
+  });
+  it("health turns red when a repository's sync fails", async () => {
+    await world();
+    await setSetting("prism.github.account_login", "allofresh");
+    gh.failWith = { status: 403 };
+    await engine.hourlySync(deps());
+    const h = await healthSnapshot();
+    expect(h.state).toBe("error");
+    expect(h.reasons).toContain(`${FULL}: the last pull request sync failed (forbidden).`);
   });
   it("health turns red when sync is on but the installation only holds Phase A", async () => {
     await world(JSON.stringify({ metadata: "read" }));

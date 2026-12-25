@@ -7,7 +7,7 @@ import { allowedAccountLogin } from "./flags";
 import { createAppJwt, forgetInstallationToken, installationToken, type FetchLike } from "./github/app";
 import { listAppInstallations, listInstallationRepositories, type InstallationInfo } from "./github/client";
 import { errorCode, PrismGithubError } from "./github/errors";
-import { judgeHealth, permissionVerdict, type HealthState } from "./health";
+import { judgeHealth, parsePermissions, permissionVerdict, type HealthState } from "./health";
 import { inboxStats } from "./inbox";
 import { syncStatus, type RepoSyncStatus } from "./sync/status";
 import type { QueueStats } from "./sync/queue";
@@ -136,44 +136,56 @@ export async function reconcileOne(inst: InstallationRow, deps: ReconcileDeps): 
 
 export type ReconcileSummary = { ok: boolean; error: string | null; installations: number; failed: number };
 
-let running = false;
+let current: Promise<ReconcileSummary> | null = null;
+let next: Promise<ReconcileSummary> | null = null;
 
 /**
  * The full reconciliation: the App's installations (App JWT), then the repositories of each active, trusted installation. Idempotent and safe to
- * run from several places; a second call while one is running in this process returns immediately.
+ * run from several places. A call made while one is running in this process waits for it and then for ONE fresh run, shared by everyone who asked meanwhile:
+ * the running one may have read GitHub before the change the caller was told about, so its result proves nothing to that caller.
  */
-export async function runReconciliation(deps: ReconcileDeps): Promise<ReconcileSummary> {
-  if (running) return { ok: true, error: null, installations: 0, failed: 0 };
-  running = true;
-  try {
-    const account = await allowedAccountLogin();
-    if (!account) return { ok: false, error: "account_not_chosen", installations: 0, failed: 0 };
-    const now = nowOf(deps);
-    let listed: InstallationInfo[];
-    try {
-      listed = await listAppInstallations(await createAppJwt(deps.creds, now.getTime()), { fetch: deps.fetch });
-    } catch (e) {
-      const code = errorCode(e);
-      await prisma.prismInstallation.updateMany({ where: { status: { not: "uninstalled" } }, data: { lastCheckedAt: now, lastErrorCode: code } });
-      return { ok: false, error: code, installations: 0, failed: 0 };
-    }
-    const trusted = listed.filter((i) => i.accountLogin.toLowerCase() === account);
-    const rows: InstallationRow[] = [];
-    for (const info of trusted) {
-      const row = await upsertInstallation(info);
-      if (row.status === "active") rows.push({ id: row.id, githubId: row.githubId });
-    }
-    // An installation we hold that GitHub no longer lists for the trusted account is gone.
-    const known = new Set(trusted.map((i) => i.githubId));
-    for (const local of await prisma.prismInstallation.findMany({ where: { status: { not: "uninstalled" } }, select: { id: true, githubId: true } })) {
-      if (!known.has(String(local.githubId))) await markInstallationDeleted(local, null);
-    }
-    let failed = 0;
-    for (const row of rows) if (!(await reconcileOne(row, deps)).ok) failed++;
-    return { ok: failed === 0, error: failed ? "reconcile_failed" : null, installations: rows.length, failed };
-  } finally {
-    running = false;
+export function runReconciliation(deps: ReconcileDeps): Promise<ReconcileSummary> {
+  if (!current) {
+    current = reconcileAll(deps).finally(() => {
+      current = null;
+    });
+    return current;
   }
+  next ??= current
+    .catch(() => undefined)
+    .then(() => {
+      next = null;
+      return runReconciliation(deps);
+    });
+  return next;
+}
+
+async function reconcileAll(deps: ReconcileDeps): Promise<ReconcileSummary> {
+  const account = await allowedAccountLogin();
+  if (!account) return { ok: false, error: "account_not_chosen", installations: 0, failed: 0 };
+  const now = nowOf(deps);
+  let listed: InstallationInfo[];
+  try {
+    listed = await listAppInstallations(await createAppJwt(deps.creds, now.getTime()), { fetch: deps.fetch });
+  } catch (e) {
+    const code = errorCode(e);
+    await prisma.prismInstallation.updateMany({ where: { status: { not: "uninstalled" } }, data: { lastCheckedAt: now, lastErrorCode: code } });
+    return { ok: false, error: code, installations: 0, failed: 0 };
+  }
+  const trusted = listed.filter((i) => i.accountLogin.toLowerCase() === account);
+  const rows: InstallationRow[] = [];
+  for (const info of trusted) {
+    const row = await upsertInstallation(info);
+    if (row.status === "active") rows.push({ id: row.id, githubId: row.githubId });
+  }
+  // An installation we hold that GitHub no longer lists for the trusted account is gone.
+  const known = new Set(trusted.map((i) => i.githubId));
+  for (const local of await prisma.prismInstallation.findMany({ where: { status: { not: "uninstalled" } }, select: { id: true, githubId: true } })) {
+    if (!known.has(String(local.githubId))) await markInstallationDeleted(local, null);
+  }
+  let failed = 0;
+  for (const row of rows) if (!(await reconcileOne(row, deps)).ok) failed++;
+  return { ok: failed === 0, error: failed ? "reconcile_failed" : null, installations: rows.length, failed };
 }
 
 /** Reconcile using the saved (or deployment) credentials. Returns `not_configured` (and does nothing) when they are missing or unusable. */
@@ -222,13 +234,7 @@ export async function healthSnapshot(now: Date = new Date(), env: NodeJS.Process
   ]);
   const config = await loadConfigStatus(env);
   const mapped = installs.map((i) => {
-    let permissions: Record<string, string> = {};
-    try {
-      const p = i.permissions ? JSON.parse(i.permissions) : {};
-      if (p && typeof p === "object") permissions = p as Record<string, string>;
-    } catch {
-      permissions = {};
-    }
+    const permissions = parsePermissions(i.permissions);
     return {
       id: i.id,
       githubId: String(i.githubId),
@@ -250,6 +256,7 @@ export async function healthSnapshot(now: Date = new Date(), env: NodeJS.Process
     accountChosen: account !== "",
     installations: installs.map((i, n) => ({ status: i.status, lastErrorCode: i.lastErrorCode, lastOkAt: i.lastOkAt, drift: mapped[n].permissionDrift, permissionSet: mapped[n].permissionSet })),
     syncEnabled: syncRaw === true,
+    sync: { repositories: sync.repositories, deadLetters: sync.queue.dead },
     inbox: { failed: inbox.failed, oldestPendingSeconds: inbox.oldestPendingSeconds },
     now,
   });

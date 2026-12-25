@@ -121,10 +121,10 @@ export function mapPullRequest(n: GqlPullRequest): MappedPullRequest | null {
     else if (who?.__typename === "Team") addPerson("requested_team", clamp(who.slug, 100), big(who.databaseId));
   }
   const reviews: ReviewRow[] = [];
-  for (const r of n.reviews?.nodes ?? []) {
+  for (const r of [...(n.firstReviews?.nodes ?? []), ...(n.reviews?.nodes ?? [])]) {
     const id = big(r?.databaseId);
     const st = (r?.state ?? "").toUpperCase();
-    if (!id || !REVIEW_STATES.has(st)) continue;
+    if (!id || !REVIEW_STATES.has(st) || reviews.some((x) => x.githubId === id)) continue;
     const a = mapActor(r?.author);
     reviews.push({ githubId: id, authorLogin: a.login, authorGithubId: a.githubId, authorType: a.type, state: st, body: typeof r?.body === "string" && r.body ? r.body.slice(0, MAX_TEXT) : null, commitSha: clamp(r?.commit?.oid, 64), submittedAt: date(r?.submittedAt) });
   }

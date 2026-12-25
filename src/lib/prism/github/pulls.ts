@@ -1,5 +1,6 @@
 import { SYNC_PAGE_SIZE } from "../constants";
 import { PrismGithubError } from "./errors";
+import type { GraphqlError } from "./httpClient";
 import type { PrismReader } from "./reader";
 
 // GitHub reads for pull request synchronisation: GraphQL for the list (metadata, reviews, requested reviewers, check rollup in one request per
@@ -11,6 +12,8 @@ type Actor = { login?: string | null; __typename?: string; databaseId?: number |
 export type GqlCheckContext =
   | { __typename: "CheckRun"; databaseId?: number | null; name?: string | null; status?: string | null; conclusion?: string | null; startedAt?: string | null; completedAt?: string | null; detailsUrl?: string | null }
   | { __typename: "StatusContext"; context?: string | null; state?: string | null; targetUrl?: string | null; createdAt?: string | null };
+
+export type GqlReview = { databaseId?: number | null; state?: string | null; submittedAt?: string | null; body?: string | null; commit?: { oid?: string | null } | null; author?: Actor };
 
 export type GqlPullRequest = {
   id?: string | null;
@@ -41,7 +44,9 @@ export type GqlPullRequest = {
   reviewRequests?: { nodes?: ({ requestedReviewer?: { __typename?: string; login?: string | null; slug?: string | null; databaseId?: number | null } | null } | null)[] | null } | null;
   comments?: { totalCount?: number | null } | null;
   commits?: { totalCount?: number | null } | null;
-  reviews?: { totalCount?: number | null; nodes?: ({ databaseId?: number | null; state?: string | null; submittedAt?: string | null; body?: string | null; commit?: { oid?: string | null } | null; author?: Actor } | null)[] | null } | null;
+  /** The newest 100 (they decide the review state) and the oldest 10 (the first response), which overlap on most pull requests. */
+  reviews?: { totalCount?: number | null; nodes?: (GqlReview | null)[] | null } | null;
+  firstReviews?: { nodes?: (GqlReview | null)[] | null } | null;
   headCommit?: { nodes?: ({ commit?: { oid?: string | null; statusCheckRollup?: { state?: string | null; contexts?: { totalCount?: number | null; nodes?: (GqlCheckContext | null)[] | null } | null } | null } | null } | null)[] | null } | null;
 };
 
@@ -61,9 +66,11 @@ fragment PrFields on PullRequest {
   reviewRequests(first: 30) { nodes { requestedReviewer { __typename ... on User { login databaseId } ... on Team { slug databaseId } } } }
   comments { totalCount }
   commits { totalCount }
-  reviews(first: 100) { totalCount nodes { databaseId state submittedAt body commit { oid } author { login __typename ... on User { databaseId } ... on Bot { databaseId } } } }
+  reviews(last: 100) { totalCount nodes { ...ReviewFields } }
+  firstReviews: reviews(first: 10) { nodes { ...ReviewFields } }
   headCommit: commits(last: 1) { nodes { commit { oid statusCheckRollup { state contexts(first: 100) { totalCount nodes { __typename ... on CheckRun { databaseId name status conclusion startedAt completedAt detailsUrl } ... on StatusContext { context state targetUrl createdAt } } } } } } }
-}`;
+}
+fragment ReviewFields on PullRequestReview { databaseId state submittedAt body commit { oid } author { login __typename ... on User { databaseId } ... on Bot { databaseId } } }`;
 
 export const LIST_QUERY = `query PrismPullRequests($owner: String!, $name: String!, $first: Int!, $after: String, $states: [PullRequestState!]) {
   repository(owner: $owner, name: $name) {
@@ -89,27 +96,39 @@ export function splitFullName(fullName: string): { owner: string; name: string }
 
 export type PullRequestPage = { nodes: GqlPullRequest[]; hasNextPage: boolean; endCursor: string | null };
 
+/** Why a field came back null: GitHub says it does not exist (NOT_FOUND on exactly that field), or it could not be read this time. */
+const saysNotFound = (errors: GraphqlError[], ...path: string[]) => errors.some((e) => e.type === "NOT_FOUND" && Array.isArray(e.path) && e.path.join(".") === path.join("."));
+/** The repository came back null. Without an error, or with NOT_FOUND, it is not visible to the installation; any other error may pass. */
+const repositoryMissing = (errors: GraphqlError[]) => new PrismGithubError(errors.length === 0 || saysNotFound(errors, "repository") ? "not_found" : "server", null);
+
 type ListData = { repository?: { pullRequests?: { pageInfo?: { hasNextPage?: boolean; endCursor?: string | null }; nodes?: (GqlPullRequest | null)[] } | null } | null };
 
 /** One page of a repository's pull requests, most recently updated first. `states`: OPEN, CLOSED, MERGED. */
 export async function fetchPullRequestPage(reader: PrismReader, fullName: string, opts: { states: ("OPEN" | "CLOSED" | "MERGED")[]; after?: string | null; first?: number }): Promise<PullRequestPage> {
   const parts = splitFullName(fullName);
   if (!parts) throw new PrismGithubError("rejected", null);
-  const data = await reader.graphql<ListData>(LIST_QUERY, { ...parts, first: opts.first ?? SYNC_PAGE_SIZE, after: opts.after ?? null, states: opts.states });
+  const errors: GraphqlError[] = [];
+  const data = await reader.graphql<ListData>(LIST_QUERY, { ...parts, first: opts.first ?? SYNC_PAGE_SIZE, after: opts.after ?? null, states: opts.states }, errors);
   const conn = data.repository?.pullRequests;
-  if (!conn) throw new PrismGithubError("not_found", null);
+  if (!conn) throw repositoryMissing(errors);
   return { nodes: (conn.nodes ?? []).filter((n): n is GqlPullRequest => !!n && Number.isSafeInteger(n.number)), hasNextPage: conn.pageInfo?.hasNextPage === true, endCursor: conn.pageInfo?.endCursor ?? null };
 }
 
 type OneData = { repository?: { pullRequest?: GqlPullRequest | null } | null };
 
-/** One pull request, or null when GitHub has no such number (a transferred or removed one). */
+/**
+ * One pull request, or null when GitHub SAYS it has no such number. The caller deletes the local copy, and with it comments and executors that exist nowhere
+ * else, so a null that came with any other error (or with none) is a failed read to try again, never proof that the pull request is gone.
+ */
 export async function fetchPullRequest(reader: PrismReader, fullName: string, number: number): Promise<GqlPullRequest | null> {
   const parts = splitFullName(fullName);
   if (!parts || !Number.isSafeInteger(number) || number <= 0) throw new PrismGithubError("rejected", null);
-  const data = await reader.graphql<OneData>(ONE_QUERY, { ...parts, number });
-  if (!data.repository) throw new PrismGithubError("not_found", null);
-  return data.repository.pullRequest ?? null;
+  const errors: GraphqlError[] = [];
+  const data = await reader.graphql<OneData>(ONE_QUERY, { ...parts, number }, errors);
+  if (!data.repository) throw repositoryMissing(errors);
+  if (data.repository.pullRequest) return data.repository.pullRequest;
+  if (saysNotFound(errors, "repository", "pullRequest")) return null;
+  throw new PrismGithubError("server", null);
 }
 
 export type RestUser = { login?: string | null; id?: number | null; type?: string | null } | null;
@@ -165,7 +184,8 @@ export type RestCommit = {
   author?: { login?: string | null } | null;
 };
 
-const MAX_COMMIT_PAGES = 3; // GitHub lists at most 250 commits of a pull request
+const MAX_COMMITS = 250; // GitHub lists at most this many commits of a pull request
+const MAX_COMMIT_PAGES = 3;
 
 /** The commits of a pull request, oldest first as GitHub lists them. `complete` is false when GitHub's own 250-commit cap was reached. */
 export async function fetchPullRequestCommits(reader: PrismReader, fullName: string, number: number): Promise<{ items: RestCommit[]; complete: boolean }> {
@@ -177,9 +197,9 @@ export async function fetchPullRequestCommits(reader: PrismReader, fullName: str
     const batch = await reader.rest<RestCommit[]>(`${base}?per_page=100&page=${page}`);
     if (!Array.isArray(batch)) throw new PrismGithubError("rejected", 200);
     items.push(...batch);
-    if (batch.length < 100) return { items, complete: true };
+    if (batch.length < 100) break;
   }
-  return { items, complete: items.length < 250 };
+  return { items, complete: items.length < MAX_COMMITS };
 }
 
 

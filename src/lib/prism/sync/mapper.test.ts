@@ -4,6 +4,12 @@ import { deriveReviewState, mapActor, mapCheckContext, mapComment, mapPullReques
 import { pr } from "./testGithub";
 
 describe("mapPullRequest", () => {
+  it("joins the oldest and the newest reviews, each once", () => {
+    const review = (id: number, state: string, days: number) => ({ databaseId: id, state, submittedAt: new Date(Date.UTC(2026, 0, days)).toISOString(), author: { login: `r${id}`, __typename: "User", databaseId: id } });
+    const m = mapPullRequest(pr(7, { firstReviews: { nodes: [review(1, "COMMENTED", 1), review(2, "APPROVED", 2)] }, reviews: { totalCount: 150, nodes: [review(2, "APPROVED", 2), review(3, "CHANGES_REQUESTED", 3)] } }))!;
+    expect(m.reviews.map((r) => Number(r.githubId))).toEqual([1, 2, 3]);
+    expect(deriveReviewState(m.reviews)).toBe("changes_requested");
+  });
   it("maps an open pull request completely", () => {
     const m = mapPullRequest(pr(7, { title: "Fix it", labels: { nodes: [{ name: "bug", color: "d73a4a" }, { name: "bug", color: "d73a4a" }, { name: "wip", color: null }] }, assignees: { nodes: [{ login: "Bob", databaseId: 22 }] }, reviewRequests: { nodes: [{ requestedReviewer: { __typename: "User", login: "Carol", databaseId: 33 } }, { requestedReviewer: { __typename: "Team", slug: "qa-team", databaseId: 44 } }, { requestedReviewer: { __typename: "Bot", login: "x" } }] }, milestone: { title: "v2", number: 3 }, comments: { totalCount: 4 }, reviewDecision: "APPROVED" }))!;
     expect(m.pr).toMatchObject({ number: 7, githubId: BigInt(1007), title: "Fix it", state: "open", isDraft: false, authorLogin: "Alice", authorKey: "alice", authorGithubId: BigInt(11), authorType: "User", baseRef: "main", headRef: "feature-7", headRepoFullName: "allofresh/repo", milestoneTitle: "v2", milestoneNumber: 3, commentCount: 4, reviewDecision: "APPROVED", checkState: "success", checkTotal: 1, checkPartial: false });

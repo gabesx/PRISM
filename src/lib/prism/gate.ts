@@ -10,7 +10,7 @@ import { grantLevelFor } from "./scope";
 //   1. a session                        -> 401
 //   2. the global capability            -> 403
 //   3. the feature switch (prism.enabled) -> 404 (skipped only by the routes an administrator needs in order to switch it on)
-//   4. for a repository route: an ACTIVE grant on that repository (default deny) -> 404 (its existence is not revealed)
+//   4. for a repository route: the repository is onboarded and its installation active (scope.ts, default deny) -> 404 (its existence is not revealed)
 //   5. for commenting: the `commenter` level (the capability prism_comment is step 2)
 // The repository comes from an internal id, never from an owner/name sent by the client, and `prism_manage` never satisfies step 4.
 

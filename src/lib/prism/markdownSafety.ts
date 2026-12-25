@@ -1,5 +1,5 @@
 // Rules for untrusted Markdown (pull request descriptions, comments, review text). Pure, so they are tested directly.
-//   * Raw HTML is never interpreted: it is shown as text.
+//   * Raw HTML is never interpreted: it is shown as text (comments are left out).
 //   * Only absolute http, https and mailto links are ever links. Everything else (javascript:, data:, vbscript:, file:, protocol-relative //host, relative
 //     paths, anything with whitespace or control characters inside) is shown as plain text.
 //   * Images are never loaded (a remote image reveals the viewer's address to a third party and can track reading): they appear as a labelled link.

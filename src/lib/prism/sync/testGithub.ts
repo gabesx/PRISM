@@ -37,6 +37,8 @@ export class FakeGithub {
   /** When set, every API call (except token minting) answers with this status. */
   failWith: { status: number; headers?: Record<string, string> } | null = null;
   tokenStatus = 201;
+  /** When set, reading one pull request answers 200 with a null pull request and an error of this type (GitHub could not load it this time). */
+  partialError: string | null = null;
 
   add(full: string, ...nodes: GqlPullRequest[]) {
     this.prs.set(full, [...(this.prs.get(full) ?? []), ...nodes]);
@@ -73,7 +75,11 @@ export class FakeGithub {
         const hasNextPage = start + first < sorted.length;
         return json({ data: { repository: { pullRequests: { pageInfo: { hasNextPage, endCursor: hasNextPage ? String(start + first) : null }, nodes } } } });
       }
-      if (query.includes("PrismPullRequest")) return json({ data: { repository: { pullRequest: all.find((n) => n.number === variables.number) ?? null } } });
+      if (query.includes("PrismPullRequest")) {
+        const found = all.find((n) => n.number === variables.number);
+        if (this.partialError) return json({ data: { repository: { pullRequest: null } }, errors: [{ type: this.partialError, path: ["repository", "pullRequest"], message: "Something went wrong" }] });
+        return found ? json({ data: { repository: { pullRequest: found } } }) : json({ data: { repository: { pullRequest: null } }, errors: [{ type: "NOT_FOUND", path: ["repository", "pullRequest"], message: "Could not resolve to a PullRequest" }] });
+      }
       return json({ errors: [{ message: "unknown query" }] }, 400);
     }
     const cm = u.pathname.match(/^\/repos\/([^/]+)\/([^/]+)\/pulls\/(\d+)\/commits$/);

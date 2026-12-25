@@ -1,9 +1,8 @@
 // PRISM (Pull Request Integration & Review Management), Phase A: GitHub App foundation. Pure constants: no database, no cookies, safe anywhere.
 
 /**
- * Global capabilities. They say what a person may DO in PRISM, never WHICH repositories: every repository read also needs an active repository
- * grant (see scope.ts and gate.ts). `prism_manage` administers the integration (connection, onboarding, grants, capabilities) and does NOT
- * confer access to repository content: a manager who wants to read a repository must be granted it, and that grant is audited.
+ * Global capabilities. They say what a person may DO in PRISM, never WHICH repositories: that is scope.ts (every onboarded repository of an active
+ * installation, for everyone). Everyone the catalogue lets through holds all three (lib/permissions.ts); `prism_manage` administers the integration.
  */
 export const PRISM_CAPABILITIES = ["prism_access", "prism_comment", "prism_manage"] as const;
 export type PrismCapability = (typeof PRISM_CAPABILITIES)[number];
@@ -64,6 +63,15 @@ export const BACKFILL_CLOSED_DAYS = 180;
 export const SYNC_PAGE_SIZE = 25;
 /** GitHub requests one run (one repository, one pass) may make before it pauses and lets the next tick continue. */
 export const SYNC_REQUEST_BUDGET = 120;
+/**
+ * GitHub requests the pass of one minute may make, all repositories together. An installation may make 5,000 an hour: this leaves over a quarter of them for
+ * the hourly pass and for people opening pull requests.
+ */
+export const MINUTE_REQUEST_BUDGET = 60;
+/** The part of it kept for unfinished backfills, so that a long queue cannot hold them up (nor they the queue). One request lists SYNC_PAGE_SIZE pull requests. */
+export const MINUTE_BACKFILL_BUDGET = 20;
+/** The minute pass starts no more refreshes after this long, so it is over before the next one is due. */
+export const MINUTE_DRAIN_MS = 30_000;
 /** Pull requests refreshed from the queue per worker pass. */
 export const QUEUE_BATCH = 8;
 export const QUEUE_LEASE_MS = 5 * 60_000;
@@ -76,6 +84,10 @@ export const INCREMENTAL_OVERLAP_MS = 10 * 60_000;
 export const SWEEP_INTERVAL_MS = 23 * 3_600_000;
 /** Pull request data is purged this many days after its repository became disabled or removed. */
 export const PURGE_AFTER_DAYS = 30;
+/** Sync run history is kept this many days. */
+export const SYNC_RUN_RETENTION_DAYS = 30;
+/** "Refresh from GitHub" on one pull request does nothing again until this long after its last refresh. */
+export const REFRESH_COOLDOWN_MS = 60_000;
 /** Stored text limits (GitHub's own comment limit is 65,536 characters). */
 export const MAX_TEXT = 65_536;
 export const PRISM_ACCOUNT_KEY = "prism.github.account_login";

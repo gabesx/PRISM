@@ -33,7 +33,7 @@ export type TokenDeps = { creds: PrismAppCredentials; fetch?: FetchLike; now?: (
  */
 export async function installationToken(installationGithubId: string | bigint, deps: TokenDeps, scope: PermissionSetName = "A"): Promise<string> {
   const id = String(installationGithubId);
-  const key = `${id}:${scope}`;
+  const key = `${id}:${scope}:${deps.creds.appId}`; // another App (its id changed in Settings) never gets this one's token
   const permissions = scope === "B" ? PHASE_B_TOKEN_PERMISSIONS : PHASE_A_TOKEN_PERMISSIONS;
   if (!GITHUB_ID.test(id)) throw new PrismGithubError("rejected", null);
   const now = (deps.now ?? Date.now)();
@@ -63,5 +63,5 @@ export async function installationToken(installationGithubId: string | bigint, d
 
 /** Drop a cached token (after GitHub refused it). */
 export function forgetInstallationToken(installationGithubId: string | bigint): void {
-  for (const scope of ["A", "B"]) tokenCache.delete(`${String(installationGithubId)}:${scope}`);
+  for (const key of [...tokenCache.keys()]) if (key.startsWith(`${String(installationGithubId)}:`)) tokenCache.delete(key);
 }

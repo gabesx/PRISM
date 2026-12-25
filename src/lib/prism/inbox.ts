@@ -95,6 +95,11 @@ export async function failDelivery(id: number, leaseToken: string, attempts: num
   return r.count === 1;
 }
 
+/** Give every delivery that failed for good all its attempts again (handlers are idempotent). Returns how many. */
+export async function retryFailedDeliveries(): Promise<number> {
+  return (await prisma.prismWebhookDelivery.updateMany({ where: { status: "failed" }, data: { status: "received", attempts: 0, processedAt: null, lastError: null } })).count;
+}
+
 /** Delete finished deliveries past retention. Returns how many rows went. */
 export async function pruneDeliveries(now: Date = new Date()): Promise<number> {
   const cutoff = new Date(now.getTime() - DELIVERY_RETENTION_DAYS * 86_400_000);
