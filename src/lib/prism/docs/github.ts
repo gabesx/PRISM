@@ -1,4 +1,5 @@
 import { GITHUB_API_URL, GITHUB_ID } from "../constants";
+import { currentGeneration, held, hold } from "./etagCache";
 import { classifyFailure, PrismGithubError } from "../github/errors";
 import { fileKind, parseTreeEntries, safeRepoPath, type TreeEntry } from "./paths";
 import type { FetchLike } from "./userAuth";
@@ -11,19 +12,44 @@ const MAX_REPO_PAGES = 20;
 const MAX_DOC_BYTES = 1_000_000;
 export const MAX_IMAGE_BYTES = 5_000_000;
 
-export type Deps = { fetch?: FetchLike };
-const headers = (token: string, accept = "application/vnd.github+json") => ({ Authorization: `Bearer ${token}`, Accept: accept, "X-GitHub-Api-Version": "2022-11-28" });
+export type Deps = { fetch?: FetchLike; /** The GitHub user id the token belongs to: lets JSON answers be asked for again conditionally (etagCache.ts). */ person?: string };
+const JSON_TYPE = "application/vnd.github+json";
+const headers = (token: string, accept: string) => ({ Authorization: `Bearer ${token}`, Accept: accept, "X-GitHub-Api-Version": "2022-11-28" });
 
-async function get(path: string, token: string, deps: Deps, accept?: string, timeoutMs = TIMEOUT_MS): Promise<Response> {
+async function get(path: string, token: string, deps: Deps, accept = JSON_TYPE, timeoutMs = TIMEOUT_MS, etag?: string): Promise<Response> {
   const f = deps.fetch ?? ((u, i) => fetch(u, i));
   let res: Response;
   try {
-    res = await f(`${GITHUB_API_URL}${path}`, { headers: headers(token, accept), signal: AbortSignal.timeout(timeoutMs), cache: "no-store" });
+    res = await f(`${GITHUB_API_URL}${path}`, { headers: { ...headers(token, accept), ...(etag ? { "If-None-Match": etag } : {}) }, signal: AbortSignal.timeout(timeoutMs), cache: "no-store" });
   } catch {
     throw new PrismGithubError("network", null);
   }
-  if (!res.ok) throw classifyFailure(res.status, res.headers);
+  if (!res.ok && !(etag && res.status === 304)) throw classifyFailure(res.status, res.headers);
   return res;
+}
+
+const parsed = (text: string): unknown => {
+  try {
+    return JSON.parse(text);
+  } catch {
+    return null;
+  }
+};
+/** A JSON answer (null when it is not JSON). For a known person GitHub is asked "has this changed?", and only its "no" (304) releases the copy they were given before. */
+async function getJson(path: string, token: string, deps: Deps): Promise<unknown> {
+  const { person } = deps;
+  const before = person ? held(person, JSON_TYPE, path) : undefined;
+  const asked = currentGeneration();
+  const res = await get(path, token, deps, JSON_TYPE, TIMEOUT_MS, before?.etag);
+  if (before && res.status === 304) {
+    hold(person!, JSON_TYPE, path, before, asked);
+    return parsed(before.body);
+  }
+  const body = await res.text().catch(() => "");
+  const etag = res.headers.get("etag");
+  const value = parsed(body);
+  if (person && etag && value !== null) hold(person, JSON_TYPE, path, { etag, body }, asked);
+  return value;
 }
 
 export type DocsRepository = { id: string; fullName: string; defaultBranch: string; isPrivate: boolean; isArchived: boolean };
@@ -44,8 +70,7 @@ export async function listUserRepositories(token: string, installationId: string
   if (!GITHUB_ID.test(installationId)) throw new PrismGithubError("rejected", null);
   const out: DocsRepository[] = [];
   for (let page = 1; page <= MAX_REPO_PAGES; page++) {
-    const res = await get(`/user/installations/${installationId}/repositories?per_page=100&page=${page}`, token, deps);
-    const body = (await res.json().catch(() => null)) as { repositories?: unknown } | null;
+    const body = (await getJson(`/user/installations/${installationId}/repositories?per_page=100&page=${page}`, token, deps)) as { repositories?: unknown } | null;
     if (!body || !Array.isArray(body.repositories)) throw new PrismGithubError("rejected", 200);
     for (const raw of body.repositories) {
       const r = parseRepo(raw);
@@ -60,8 +85,7 @@ const dedupe = (rs: DocsRepository[]) => [...new Map(rs.map((r) => [r.id, r])).v
 /** One repository by id, with this person's token. A repository outside the allowed organisation is reported exactly like one that does not exist. */
 export async function getRepository(token: string, repoId: string, org: string, deps: Deps = {}): Promise<DocsRepository> {
   if (!GITHUB_ID.test(repoId)) throw new PrismGithubError("not_found", 404);
-  const res = await get(`/repositories/${repoId}`, token, deps);
-  const r = parseRepo(await res.json().catch(() => null));
+  const r = parseRepo(await getJson(`/repositories/${repoId}`, token, deps));
   if (!r || r.id !== repoId || !inOrg(r, org)) throw new PrismGithubError("not_found", 404);
   return r;
 }
@@ -75,8 +99,7 @@ export async function listBranches(token: string, repoId: string, deps: Deps = {
   if (!GITHUB_ID.test(repoId)) throw new PrismGithubError("not_found", 404);
   const out: string[] = [];
   for (let page = 1; page <= MAX_BRANCH_PAGES; page++) {
-    const res = await get(`/repositories/${repoId}/branches?per_page=100&page=${page}`, token, deps);
-    const body = (await res.json().catch(() => null)) as unknown;
+    const body = (await getJson(`/repositories/${repoId}/branches?per_page=100&page=${page}`, token, deps)) as unknown;
     if (!Array.isArray(body)) throw new PrismGithubError("rejected", 200);
     for (const b of body) {
       const name = (b as { name?: unknown } | null)?.name;
@@ -92,8 +115,7 @@ export type RepoTree = { entries: TreeEntry[]; empty: boolean; truncated: boolea
 /** The whole tree of the default branch. An empty repository is `empty`, not an error; a tree GitHub cut short is `truncated` (never presented as complete). */
 export async function getTree(token: string, repoId: string, branch: string, deps: Deps = {}): Promise<RepoTree> {
   try {
-    const res = await get(`/repositories/${repoId}/git/trees/${encodeURIComponent(branch)}?recursive=1`, token, deps);
-    const body = (await res.json().catch(() => null)) as { tree?: unknown; truncated?: unknown } | null;
+    const body = (await getJson(`/repositories/${repoId}/git/trees/${encodeURIComponent(branch)}?recursive=1`, token, deps)) as { tree?: unknown; truncated?: unknown } | null;
     if (!body || !Array.isArray(body.tree)) throw new PrismGithubError("rejected", 200);
     return { entries: parseTreeEntries(body.tree), empty: false, truncated: body.truncated === true };
   } catch (e) {
@@ -160,15 +182,14 @@ export async function getRawFilePrefix(token: string, repoId: string, path: stri
 /** A Markdown file as text, via the JSON contents answer so that its TYPE is known: only a regular file is read (a symlink, folder or submodule is not_found). */
 export async function getTextFile(token: string, repoId: string, path: string, branch: string, deps: Deps = {}): Promise<string> {
   const encoded = path.split("/").map(encodeURIComponent).join("/");
-  const res = await get(`/repositories/${repoId}/contents/${encoded}?ref=${encodeURIComponent(branch)}`, token, deps);
-  const body = (await res.json().catch(() => null)) as { type?: unknown; encoding?: unknown; content?: unknown; size?: unknown } | null;
+  const body = (await getJson(`/repositories/${repoId}/contents/${encoded}?ref=${encodeURIComponent(branch)}`, token, deps)) as { type?: unknown; encoding?: unknown; content?: unknown; size?: unknown } | null;
   if (!body || Array.isArray(body) || body.type !== "file") throw new PrismGithubError("not_found", 404);
   if (typeof body.size === "number" && body.size > MAX_DOC_BYTES) throw new PrismGithubError("rejected", 413);
   if (body.encoding !== "base64" || typeof body.content !== "string") throw new PrismGithubError("rejected", 413); // encoding "none": larger than the API inlines
   return Buffer.from(body.content, "base64").toString("utf8");
 }
 
-export type CodeHit = { path: string; fragments: string[] };
+export type CodeHit = { repoFullName: string; path: string; fragments: string[] };
 
 /** What a person may type into the search box: plain words only. No quotes, backslashes or control characters (so no GitHub search qualifier can be smuggled in), 2 to 100 characters. */
 export function cleanSearchTerm(raw: unknown): string | null {
@@ -178,12 +199,14 @@ export function cleanSearchTerm(raw: unknown): string | null {
 }
 
 /**
- * GitHub code search over ONE repository's default branch, Markdown only, with this person's token (so it only ever finds what they can read). The term
- * is sent as one quoted phrase, and the repository qualifier is built here from GitHub's own full name, never from client input.
+ * GitHub code search over ONE repository, or the whole organisation: default branches, Markdown only, with this person's token (so it only ever finds what
+ * they can read). The term is sent as one quoted phrase, and the qualifier is built here from GitHub's own full name or the configured organisation, never
+ * from client input.
  */
-export async function searchMarkdown(token: string, fullName: string, term: string, deps: Deps = {}): Promise<CodeHit[]> {
-  if (!/^[A-Za-z0-9._-]{1,100}\/[A-Za-z0-9._-]{1,100}$/.test(fullName)) throw new PrismGithubError("not_found", 404);
-  const q = `"${term}" repo:${fullName} extension:md`;
+export async function searchMarkdown(token: string, where: { repo: string } | { org: string }, term: string, deps: Deps = {}): Promise<CodeHit[]> {
+  if ("repo" in where ? !/^[A-Za-z0-9._-]{1,100}\/[A-Za-z0-9._-]{1,100}$/.test(where.repo) : !/^[A-Za-z0-9-]{1,39}$/.test(where.org)) throw new PrismGithubError("not_found", 404);
+  const inside = (fullName: string) => ("repo" in where ? fullName.toLowerCase() === where.repo.toLowerCase() : fullName.split("/")[0].toLowerCase() === where.org.toLowerCase());
+  const q = `"${term}" ${"repo" in where ? `repo:${where.repo}` : `org:${where.org}`} extension:md`;
   let res: Response;
   try {
     res = await get(`/search/code?q=${encodeURIComponent(q)}&per_page=20`, token, deps, "application/vnd.github.text-match+json");
@@ -197,21 +220,17 @@ export async function searchMarkdown(token: string, fullName: string, term: stri
   for (const raw of body.items as { path?: unknown; repository?: { full_name?: unknown }; text_matches?: { fragment?: unknown }[] }[]) {
     const path = safeRepoPath(raw?.path);
     if (!path || fileKind(path) !== "markdown") continue;
-    if (typeof raw.repository?.full_name !== "string" || raw.repository.full_name.toLowerCase() !== fullName.toLowerCase()) continue;
+    if (typeof raw.repository?.full_name !== "string" || !inside(raw.repository.full_name)) continue;
     const fragments = (Array.isArray(raw.text_matches) ? raw.text_matches : []).map((m) => (typeof m?.fragment === "string" ? m.fragment.replace(/\s+/g, " ").trim().slice(0, 240) : "")).filter(Boolean).slice(0, 2);
-    out.push({ path, fragments });
+    out.push({ repoFullName: raw.repository.full_name, path, fragments });
   }
   return out;
 }
 
 export type LastCommit = { sha: string; message: string; date: string | null; authorName: string | null; authorLogin: string | null };
 
-/** The newest commit that touched `path` on `branch`: who changed it last, and when. Null when GitHub knows of none. */
-export async function getLastCommit(token: string, repoId: string, path: string, branch: string, deps: Deps = {}): Promise<LastCommit | null> {
-  if (!GITHUB_ID.test(repoId)) throw new PrismGithubError("not_found", 404);
-  const res = await get(`/repositories/${repoId}/commits?per_page=1&sha=${encodeURIComponent(branch)}&path=${encodeURIComponent(path)}`, token, deps);
-  const body = (await res.json().catch(() => null)) as unknown;
-  const c = Array.isArray(body) ? (body[0] as { sha?: unknown; commit?: { message?: unknown; author?: { name?: unknown; date?: unknown } | null; committer?: { date?: unknown } | null }; author?: { login?: unknown } | null } | undefined) : undefined;
+function parseCommit(raw: unknown): LastCommit | null {
+  const c = raw as { sha?: unknown; commit?: { message?: unknown; author?: { name?: unknown; date?: unknown } | null; committer?: { date?: unknown } | null }; author?: { login?: unknown } | null } | null | undefined;
   if (!c || typeof c.sha !== "string" || !/^[0-9a-f]{7,64}$/i.test(c.sha)) return null;
   const date = typeof c.commit?.author?.date === "string" ? c.commit.author.date : typeof c.commit?.committer?.date === "string" ? c.commit.committer.date : null;
   const login = typeof c.author?.login === "string" && /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?(?:\[bot\])?$/.test(c.author.login) ? c.author.login : null;
@@ -222,4 +241,35 @@ export async function getLastCommit(token: string, repoId: string, path: string,
     authorName: typeof c.commit?.author?.name === "string" ? c.commit.author.name.slice(0, 100) : null,
     authorLogin: login,
   };
+}
+
+/** The commits that touched `path` on `branch` (a branch or a commit), newest first, a page at a time. GitHub does not follow the file across a rename. */
+export async function listCommits(token: string, repoId: string, path: string, branch: string, page: number, perPage: number, deps: Deps = {}): Promise<{ commits: LastCommit[]; more: boolean }> {
+  if (!GITHUB_ID.test(repoId)) throw new PrismGithubError("not_found", 404);
+  const body = await getJson(`/repositories/${repoId}/commits?per_page=${perPage}${page > 1 ? `&page=${page}` : ""}&sha=${encodeURIComponent(branch)}&path=${encodeURIComponent(path)}`, token, deps);
+  const raw = Array.isArray(body) ? body : [];
+  return { commits: raw.map(parseCommit).filter((c) => c !== null), more: raw.length === perPage };
+}
+
+/** The newest commit that touched `path` on `branch`: who changed it last, and when. Null when GitHub knows of none. */
+export async function getLastCommit(token: string, repoId: string, path: string, branch: string, deps: Deps = {}): Promise<LastCommit | null> {
+  return (await listCommits(token, repoId, path, branch, 1, 1, deps)).commits[0] ?? null;
+}
+
+export const COMMIT_SHA = /^[0-9a-f]{40}$/;
+export type FileChange = { status: string; previousPath: string | null; additions: number; deletions: number; /** Null when GitHub gives no text comparison (a picture, or too large). */ patch: string | null };
+const MAX_CHANGE_PAGES = 5;
+
+/** What one commit did to one file, compared with the version before it. Null when the commit does not list the file. */
+export async function getFileChange(token: string, repoId: string, path: string, sha: string, deps: Deps = {}): Promise<FileChange | null> {
+  if (!GITHUB_ID.test(repoId) || !COMMIT_SHA.test(sha)) throw new PrismGithubError("not_found", 404);
+  const count = (v: unknown) => (typeof v === "number" && Number.isSafeInteger(v) && v >= 0 ? v : 0);
+  for (let page = 1; page <= MAX_CHANGE_PAGES; page++) {
+    const body = (await getJson(`/repositories/${repoId}/commits/${sha}?per_page=100&page=${page}`, token, deps)) as { files?: unknown } | null;
+    const files = Array.isArray(body?.files) ? (body.files as { filename?: unknown; status?: unknown; previous_filename?: unknown; additions?: unknown; deletions?: unknown; patch?: unknown }[]) : [];
+    const f = files.find((x) => x?.filename === path);
+    if (f) return { status: typeof f.status === "string" ? f.status : "changed", previousPath: safeRepoPath(f.previous_filename), additions: count(f.additions), deletions: count(f.deletions), patch: typeof f.patch === "string" ? f.patch : null };
+    if (files.length < 100) return null;
+  }
+  return null;
 }

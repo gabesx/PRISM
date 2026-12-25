@@ -1,7 +1,7 @@
 import { History } from "lucide-react";
 import { GITHUB_WEB_URL } from "@/lib/prism/constants";
 import type { LastCommit } from "@/lib/prism/docs/github";
-import { currentTime, timeAgo } from "@/components/prism/pulls/format";
+import { currentTime, timeAgo } from "@/lib/prism/time";
 
 /** "Last changed 3 days ago by @someone: message (abc1234)", from the newest commit that touched the file. Links go to github.com. */
 export default function DocMeta({ commit, repo }: { commit: LastCommit; repo: string }) {

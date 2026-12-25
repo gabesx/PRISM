@@ -16,12 +16,6 @@ export function safeRepoPath(input: unknown): string | null {
   return input;
 }
 
-/** Case-insensitive on the extension; a bare ".md" file name is not a document. */
-export function isMarkdownPath(path: string): boolean {
-  const name = path.slice(path.lastIndexOf("/") + 1);
-  return name.length > 3 && name.toLowerCase().endsWith(".md");
-}
-
 /** What a file can be opened as. Anything else cannot be opened at all (the server refuses it before GitHub is asked). */
 export type FileKind = "markdown" | "json" | "yaml" | "csv" | "sql" | "image" | "pdf";
 const KIND_BY_EXT: Readonly<Record<string, FileKind>> = { md: "markdown", json: "json", yaml: "yaml", yml: "yaml", csv: "csv", tsv: "csv", sql: "sql", png: "image", jpg: "image", jpeg: "image", gif: "image", webp: "image", avif: "image", svg: "image", pdf: "pdf" };
@@ -53,6 +47,7 @@ export type LinkTarget =
   | { kind: "anchor"; fragment: string } // "#heading" in the same document
   | { kind: "external"; href: string } // anything with a scheme: judged by safeLink elsewhere
   | { kind: "repo"; path: string; fragment: string } // a path inside the same repository
+  | { kind: "root" } // the repository's top folder ("/", or enough ".."): real, but not a file
   | { kind: "invalid" };
 
 /** Resolve a link or image target written in the document at `docPath`. Relative to the document; a leading "/" is relative to the repository root. */
@@ -68,9 +63,10 @@ export function resolveTarget(docPath: string, raw: string | null | undefined): 
   const pathPart = beforeHash.split("?")[0];
   if (pathPart === "") return { kind: "invalid" };
   const decoded = decodePart(pathPart);
-  const joined = decoded.startsWith("/") ? posix.normalize(decoded.slice(1)) : posix.normalize(posix.join(posix.dirname(docPath), decoded));
-  if (joined.startsWith("..") || joined === "." || joined.startsWith("/")) return { kind: "invalid" }; // escapes the repository root
-  const safe = safeRepoPath(joined.replace(/\/$/, ""));
+  const joined = (decoded.startsWith("/") ? posix.normalize(decoded.slice(1)) : posix.normalize(posix.join(posix.dirname(docPath), decoded))).replace(/\/$/, "");
+  if (joined === ".") return { kind: "root" };
+  if (joined === ".." || joined.startsWith("../") || joined.startsWith("/")) return { kind: "invalid" }; // escapes the repository root
+  const safe = safeRepoPath(joined);
   return safe ? { kind: "repo", path: safe, fragment } : { kind: "invalid" };
 }
 
@@ -111,16 +107,6 @@ export function visibleEntries(entries: readonly TreeEntry[], tab: DocsTab): Tre
   return entries.filter((e) => (e.openable && e.kind === "markdown") || (e.type === "tree" && folders.has(e.path)));
 }
 
-export type DirListing = { dir: string; folders: TreeEntry[]; files: TreeEntry[] };
-
-/** The direct children of `dir` ("" = root) in the given tab: folders first, each group by name. */
-export function listDirectory(entries: readonly TreeEntry[], tab: DocsTab, dir: string): DirListing {
-  const prefix = dir === "" ? "" : `${dir}/`;
-  const kids = visibleEntries(entries, tab).filter((e) => e.path.startsWith(prefix) && !e.path.slice(prefix.length).includes("/") && e.path.length > prefix.length);
-  const by = (a: TreeEntry, b: TreeEntry) => a.path.localeCompare(b.path, undefined, { sensitivity: "base" });
-  return { dir, folders: kids.filter((e) => e.type === "tree").sort(by), files: kids.filter((e) => e.type !== "tree").sort(by) };
-}
-
 /** Keep the current folder when switching tabs: if it is not visible in the new tab (a folder with no Markdown), step up to the nearest one that is. */
 export function nearestVisibleDir(entries: readonly TreeEntry[], tab: DocsTab, dir: string): string {
   if (dir === "") return "";
@@ -133,6 +119,15 @@ export function nearestVisibleDir(entries: readonly TreeEntry[], tab: DocsTab, d
 /** True when the path is a file the server will preview, judged against the repository's own tree. */
 export function isOpenableIn(entries: readonly TreeEntry[], path: string): boolean {
   return entries.some((e) => e.path === path && e.openable === true);
+}
+
+/** The document a repository opens with: its README, in the top folder or else in docs/. */
+export function readmePath(entries: readonly TreeEntry[]): string | null {
+  for (const want of ["readme.md", "docs/readme.md"]) {
+    const found = entries.filter((e) => e.openable && e.kind === "markdown" && e.path.toLowerCase() === want).map((e) => e.path).sort();
+    if (found.length) return found[0];
+  }
+  return null;
 }
 
 export type TreeNode = { name: string; path: string; kind: "folder" | "file"; openable: boolean; children: TreeNode[] };

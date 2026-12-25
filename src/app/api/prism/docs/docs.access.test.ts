@@ -1,5 +1,8 @@
+import { createHash } from "node:crypto";
 import { NextRequest } from "next/server";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { currentGeneration, forgetPerson, heldCount, hold } from "@/lib/prism/docs/etagCache";
+import { resetRateLimitMemory } from "@/lib/rateLimit";
 
 /**
  * GitHub Docs through the REAL routes, gate and service, against a fake GitHub with two accounts that can read different private repositories.
@@ -13,7 +16,7 @@ vi.mock("@/lib/prism/flags", () => ({ prismEnabled: async () => true, allowedAcc
 vi.mock("@/lib/settings", () => ({ getSetting: async () => null, setSetting: vi.fn() }));
 vi.mock("@/lib/prism/scope", () => ({ readableRepositories: async () => [], grantLevelFor: async () => null }));
 const audit = vi.fn(async () => undefined);
-vi.mock("@/lib/db", () => ({ prisma: { prismInstallation: { findFirst: async () => ({ githubId: BigInt(777) }) }, auditLog: { create: audit } } }));
+vi.mock("@/lib/db", () => ({ prisma: { prismInstallation: { findFirst: async () => ({ githubId: BigInt(777) }) }, prismPullRequest: { findMany: async () => [] }, auditLog: { create: audit } } }));
 
 // The stored connections: who holds which token, and whether it needs reconnecting.
 vi.mock("@/lib/prism/docs/credentials", async (orig) => ({ ...(await orig<typeof import("@/lib/prism/docs/credentials")>()), loadDocsAuthConfig: async () => ({ ok: true, config: { clientId: "Iv1.abcdef123456", clientSecret: "secret" } }) }));
@@ -21,11 +24,11 @@ vi.mock("@/lib/prism/docs/credentials", async (orig) => ({ ...(await orig<typeof
 const conns = new Map<number, { token: string; refreshed?: string; status: "active" | "needs_reconnect" }>();
 const reconnectMarks: number[] = [];
 vi.mock("@/lib/prism/docs/connection", () => ({
-  userToken: async (userId: number, _cfg: unknown, o: { forceRefresh?: boolean } = {}) => {
+  userToken: async (userId: number, _cfg: unknown, o: { refused?: string } = {}) => {
     const c = conns.get(userId);
     if (!c) return { ok: false, reason: "not_connected" };
     if (c.status !== "active") return { ok: false, reason: "needs_reconnect" };
-    if (o.forceRefresh) {
+    if (o.refused === c.token) {
       if (!c.refreshed) {
         reconnectMarks.push(userId); // the real userToken marks the connection itself when a refresh is refused
         c.status = "needs_reconnect";
@@ -35,14 +38,16 @@ vi.mock("@/lib/prism/docs/connection", () => ({
     }
     return { ok: true, token: c.token, githubUserId: BigInt(userId) };
   },
-  markNeedsReconnect: async (id: number) => {
-    reconnectMarks.push(id);
+  markNeedsReconnect: async (id: number, token: string) => {
     const c = conns.get(id);
-    if (c) c.status = "needs_reconnect";
+    if (c?.token !== token) return false;
+    reconnectMarks.push(id);
+    c.status = "needs_reconnect";
+    return true;
   },
   markOk: async () => undefined,
   connectionState: async () => ({ status: "none" }),
-  deleteConnection: async () => true,
+  deleteConnection: async () => ({ removed: true, revoked: false }),
 }));
 
 process.env.SETTINGS_ENCRYPTION_KEY = "a-long-enough-encryption-key";
@@ -55,10 +60,14 @@ const REPOS: Record<string, { id: number; full: string; files: Record<string, st
 };
 // token -> repositories that account can read. Alice: web + payroll (+ the outsider repo, which an installation of another org could expose). Bob: web.
 const ACCESS: Record<string, string[]> = { ghu_alice: ["1", "2", "9"], ghu_alice2: ["1", "2", "9"], ghu_bob: ["1"] };
+const SHA = "c".repeat(40);
 const revoked = new Set<string>();
 const log: string[] = [];
 let limited = false;
+let truncated = false;
 let lastSearch = "";
+let etags = false;
+const conditional: string[] = [];
 
 const j = (b: unknown, status = 200) => new Response(JSON.stringify(b), { status, headers: { "content-type": "application/json" } });
 const repoJson = (r: (typeof REPOS)[string]) => ({ id: r.id, full_name: r.full, default_branch: "main", private: true, archived: false });
@@ -68,12 +77,24 @@ vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
   log.push(`${token} ${u.pathname}`);
   if (limited) return new Response("{}", { status: 403, headers: { "retry-after": "30" } });
   if (!ACCESS[token] || revoked.has(token)) return j({ message: "Bad credentials" }, 401);
+  const answer = await reply(u, token, init);
+  if (!etags || !answer.ok || u.pathname.startsWith("/search")) return answer;
+  // Like GitHub: the tag names the content, and access is judged before it is compared.
+  const body = await answer.text();
+  const tag = `"${createHash("sha1").update(body).digest("hex")}"`;
+  const asked = (init.headers as Record<string, string>)["If-None-Match"];
+  if (asked) conditional.push(`${token} ${u.pathname}`);
+  if (asked === tag) return new Response(null, { status: 304, headers: { etag: tag } });
+  return new Response(body, { status: 200, headers: { ...Object.fromEntries(answer.headers), etag: tag } });
+});
+async function reply(u: URL, token: string, init: RequestInit): Promise<Response> {
   const can = ACCESS[token];
   if (u.pathname === "/search/code") {
     lastSearch = u.searchParams.get("q") ?? "";
     return j({ items: [
       { path: "docs/guide.md", repository: { full_name: "allofresh/web" }, text_matches: [{ fragment: "read the  guide\nnow" }] },
       { path: "src/main.ts", repository: { full_name: "allofresh/web" }, text_matches: [{ fragment: "code" }] },
+      { path: "README.md", repository: { full_name: "allofresh/payroll" }, text_matches: [{ fragment: "salary" }] },
       { path: "elsewhere.md", repository: { full_name: "other/repo" }, text_matches: [{ fragment: "x" }] },
       { path: "../x.md", repository: { full_name: "allofresh/web" } },
     ] });
@@ -84,19 +105,22 @@ vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
   if (!m || !can.includes(m[1])) return j({ message: "Not Found" }, 404);
   const repo = REPOS[m[1]];
   if (!m[2]) return j(repoJson(repo));
+  if (m[2] === `/commits/${SHA}`) return j({ files: [{ filename: "docs/guide.md", status: "modified", additions: 1, deletions: 1, patch: "@@ -1 +1 @@\n-# Old\n+# Guide" }, { filename: "docs/img/shot.png", status: "added" }] });
+  if (m[2].startsWith("/commits/")) return j({}, 404);
   if (m[2].startsWith("/commits")) return j(u.searchParams.get("path") === "docs/guide.md" ? [{ sha: "ABCDEF1234567", commit: { message: "Tidy the guide\n\nbody", author: { name: "Ayu", date: "2026-12-01T10:00:00Z" } }, author: { login: "ayu-dev" } }] : []);
   if (m[2] === "/branches") return j(["feature/x", "main", "dev"].map((name) => ({ name })));
-  if (m[2].startsWith("/git/trees/")) return j({ truncated: false, tree: Object.entries(repo.files).map(([path, v]) => ({ path, type: "blob", mode: typeof v === "object" && v.symlink ? "120000" : "100644" })) });
+  if (m[2].startsWith("/git/trees/")) return j({ truncated, tree: Object.entries(repo.files).map(([path, v]) => ({ path, type: "blob", mode: typeof v === "object" && v.symlink ? "120000" : "100644" })) });
   if (m[2].startsWith("/contents/")) {
     const path = decodeURIComponent(m[2].slice("/contents/".length));
     const v = repo.files[path];
     if (v === undefined) return j({ message: "Not Found" }, 404);
     const text = typeof v === "string" ? v : v.raw;
+    if (path === "docs/huge.md") return j({ type: "file", encoding: "none", size: 1_500_000, content: "" });
     if (String((init.headers as Record<string, string>).Accept).includes("raw")) return new Response(text, { status: 200, headers: { "content-type": "application/vnd.github.raw+json; charset=utf-8" } });
     return j({ type: typeof v === "object" && v.symlink ? "symlink" : "file", encoding: "base64", size: text.length, content: Buffer.from(text).toString("base64") });
   }
   return j({}, 404);
-});
+}
 
 type Handlers = Record<string, (r: NextRequest) => Promise<Response>>;
 const routes: Record<string, () => Promise<Handlers>> = {
@@ -108,6 +132,8 @@ const routes: Record<string, () => Promise<Handlers>> = {
   file: () => import("./file/route") as Promise<Handlers>,
   search: () => import("./search/route") as Promise<Handlers>,
   linkcheck: () => import("./linkcheck/route") as Promise<Handlers>,
+  history: () => import("./history/route") as Promise<Handlers>,
+  change: () => import("./change/route") as Promise<Handlers>,
 };
 const route = (name: string) => routes[name]();
 const call = async (name: string, qs: Record<string, string> = {}) => {
@@ -125,6 +151,9 @@ beforeEach(() => {
   reconnectMarks.length = 0;
   log.length = 0;
   limited = false;
+  truncated = false;
+  etags = false;
+  conditional.length = 0;
   as("alice");
 });
 
@@ -293,6 +322,21 @@ describe("search", () => {
   });
 });
 
+describe("limits and answers", () => {
+  it("allows ten searches a minute, as GitHub does", async () => {
+    resetRateLimitMemory();
+    const statuses: number[] = [];
+    for (let i = 0; i < 11; i++) statuses.push((await call("search", { repositoryId: "1", q: "guide" })).status);
+    resetRateLimitMemory();
+    expect(statuses).toEqual([...Array(10).fill(200), 429]);
+  });
+  it("disconnecting says whether GitHub confirmed that the access is gone", async () => {
+    const { DELETE } = await import("./connection/route");
+    const r = await DELETE(new NextRequest("http://localhost/api/prism/docs/connection", { method: "DELETE", headers: { origin: "http://localhost", host: "localhost", "sec-fetch-site": "same-origin" } }));
+    expect(await r.json()).toMatchObject({ disconnected: true, revoked: false });
+  });
+});
+
 describe("link check", () => {
   it("lists relative links, images and heading links that lead nowhere, and ignores web addresses", async () => {
     as("alice");
@@ -303,6 +347,12 @@ describe("link check", () => {
     expect(broken.map((i) => [i.kind, i.target, i.reason])).toEqual([["link", "nope.md", "missing"], ["image", "img/none.png", "missing"], ["anchor", "#nothing", "no_heading"]]);
     expect(body.issues.some((i: { doc: string }) => i.doc === "docs/guide.md")).toBe(false);
     expect(body.total).toBeGreaterThan(2);
+  });
+  it("reports no missing file when GitHub cut the file list short, and says that it was", async () => {
+    truncated = true;
+    const body = await (await call("linkcheck", { repositoryId: "1" })).json();
+    expect(body.truncated).toBe(true);
+    expect((body.issues as { reason: string }[]).map((i) => i.reason)).toEqual(["no_heading"]);
   });
   it("does not let a person check a repository they cannot read", async () => {
     as("bob");
@@ -353,5 +403,137 @@ describe("images", () => {
     for (const r of [await call("repositories"), await call("tree", { repositoryId: "1" }), await call("document", { repositoryId: "1", path: "README.md" }), await call("tree", { repositoryId: "2" }), await call("tree", { repositoryId: "999" })]) {
       expect(r.headers.get("cache-control")).toBe("private, no-store");
     }
+  });
+});
+
+describe("the page's reads", () => {
+  const loadDocsPage = async (...args: Parameters<typeof import("@/lib/prism/docs/page").loadDocsPage>) => (await import("@/lib/prism/docs/page")).loadDocsPage(...args);
+  const open = (repoId: string, path: string) => ({ repoId, doc: { path, kind: "markdown" as const }, ref: null });
+  it("asks for the repository once, however many parts of the page need it", async () => {
+    const r = await loadDocsPage(1, open("1", "docs/guide.md"));
+    expect(r).toMatchObject({ ok: true, value: { list: { ok: true }, open: { tree: { ok: true }, document: { ok: true, value: { markdown: "# Guide\n" } }, lastCommit: { authorLogin: "ayu-dev" } } } });
+    expect(log.filter((l) => l === "ghu_alice /repositories/1")).toHaveLength(1);
+    expect(log).toHaveLength(5); // list, repository, tree, file, last commit
+  });
+  it("a failed document keeps the tree, and a repository the person cannot read fails on its own", async () => {
+    expect(await loadDocsPage(1, open("1", "nope.md"))).toMatchObject({ ok: true, value: { open: { tree: { ok: true }, document: { ok: false, failure: { code: "not_found" } } } } });
+    const bob = await loadDocsPage(2, open("2", "README.md"));
+    expect(bob).toMatchObject({ ok: true, value: { list: { ok: true }, open: { tree: { ok: false, failure: { code: "not_found" } } } } });
+    expect(JSON.stringify(bob)).not.toContain("Payroll");
+  });
+  it("a refused token is refreshed once for the whole page, and a revoked one is a reconnect", async () => {
+    revoked.add("ghu_alice");
+    expect(await loadDocsPage(1, open("1", "docs/guide.md"))).toMatchObject({ ok: true, value: { open: { document: { ok: true } } } });
+    expect(reconnectMarks).toEqual([]);
+    revoked.add("ghu_bob");
+    expect(await loadDocsPage(2, open("1", "docs/guide.md"))).toMatchObject({ ok: false, failure: { code: "reconnect" } });
+    expect(reconnectMarks).toEqual([2]);
+  });
+  it("a document that is too large says so, instead of blaming the connection", async () => {
+    REPOS["1"].files["docs/huge.md"] = "x";
+    try {
+      const r = await call("document", { repositoryId: "1", path: "docs/huge.md" });
+      expect(r.status).toBe(413);
+      expect((await r.json()).code).toBe("too_large");
+    } finally {
+      delete REPOS["1"].files["docs/huge.md"];
+    }
+  });
+});
+
+describe("search in every repository", () => {
+  it("asks for the organisation only, and returns only repositories on the person's own list", async () => {
+    resetRateLimitMemory();
+    const mine = await (await call("search", { scope: "all", q: 'x" org:outsider' })).json();
+    expect(lastSearch).toBe('"x org:outsider" org:allofresh extension:md');
+    expect((mine.hits as { repositoryId: string; path: string }[]).map((h) => `${h.repositoryId}/${h.path}`)).toEqual(["1/docs/guide.md", "2/README.md"]);
+    as("bob"); // even if GitHub's search were to answer more than Bob may open
+    const his = await (await call("search", { scope: "all", q: "guide" })).json();
+    expect(his.hits.map((h: { repositoryId: string }) => h.repositoryId)).toEqual(["1"]);
+    expect(JSON.stringify(his)).not.toMatch(/payroll|salary/);
+  });
+  it("counts against the same ten a minute", async () => {
+    resetRateLimitMemory();
+    for (let i = 0; i < 5; i++) { await call("search", { scope: "all", q: "guide" }); await call("search", { repositoryId: "1", q: "guide" }); }
+    expect((await call("search", { scope: "all", q: "guide" })).status).toBe(429);
+    resetRateLimitMemory();
+  });
+});
+
+describe("history", () => {
+  it("lists the versions and compares one with the version before it", async () => {
+    expect(await (await call("history", { repositoryId: "1", path: "docs/guide.md" })).json()).toMatchObject({ commits: [{ sha: "abcdef1234567", message: "Tidy the guide" }], more: false });
+    expect(await (await call("change", { repositoryId: "1", path: "docs/guide.md", sha: SHA })).json()).toMatchObject({ status: "modified", lines: [{ kind: "hunk" }, { kind: "del", text: "# Old" }, { kind: "add", text: "# Guide" }] });
+    expect(await (await call("change", { repositoryId: "1", path: "docs/img/shot.png", sha: SHA })).json()).toMatchObject({ status: "added", lines: null });
+  });
+  it("is refused for a repository the person cannot read, a file that cannot be opened, and a malformed version", async () => {
+    as("bob");
+    for (const name of ["history", "change"]) {
+      expect((await call(name, { repositoryId: "2", path: "README.md", sha: SHA })).status).toBe(404);
+      log.length = 0;
+      for (const bad of [{ path: "src/main.ts" }, { path: "../x.md" }, { repositoryId: "x" }]) expect((await call(name, { repositoryId: "1", path: "a.md", sha: SHA, ...bad })).status).toBe(404);
+      expect(log).toEqual([]);
+    }
+    for (const sha of ["main", "../../user", "c".repeat(39), ""]) expect((await call("change", { repositoryId: "1", path: "a.md", sha })).status).toBe(404);
+    expect((await call("history", { repositoryId: "1", path: "a.md", page: "0&x=1" })).status).toBe(400);
+    expect(log).toEqual([]);
+  });
+});
+
+describe("the README a repository opens with", () => {
+  it("is read when no document was asked for", async () => {
+    const { loadDocsPage } = await import("@/lib/prism/docs/page");
+    expect(await loadDocsPage(1, { repoId: "1", doc: null, ref: null })).toMatchObject({ ok: true, value: { open: { doc: { path: "README.md" }, document: { ok: true } } } });
+  });
+});
+
+describe("answers kept for a conditional request", () => {
+  const read = async () => (await call("document", { repositoryId: "1", path: "docs/guide.md" })).json();
+  beforeEach(() => { forgetPerson("1"); forgetPerson("2"); etags = true; });
+  it("GitHub is asked every time, conditionally from the second time on, and a change is seen at once", async () => {
+    expect((await read()).markdown).toBe("# Guide\n");
+    expect(conditional).toEqual([]);
+    const before = log.length;
+    expect((await read()).markdown).toBe("# Guide\n");
+    expect(log.length).toBe(before * 2);
+    expect(conditional).toHaveLength(before);
+    REPOS["1"].files["docs/guide.md"] = "# New\n";
+    try {
+      expect((await read()).markdown).toBe("# New\n");
+    } finally {
+      REPOS["1"].files["docs/guide.md"] = "# Guide\n";
+    }
+  });
+  it("one person's answers are never offered for another, even for the same document", async () => {
+    await read();
+    as("bob");
+    await read();
+    expect(conditional).toEqual([]);
+    expect(heldCount()).toBeGreaterThan(0);
+  });
+  it("whoever loses access gets GitHub's refusal, not the kept copy", async () => {
+    await read();
+    const had = ACCESS.ghu_alice;
+    ACCESS.ghu_alice = ["2"];
+    try {
+      expect((await call("document", { repositoryId: "1", path: "docs/guide.md" })).status).toBe(404);
+    } finally {
+      ACCESS.ghu_alice = had;
+    }
+    revoked.add("ghu_alice").add("ghu_alice2");
+    expect((await call("document", { repositoryId: "1", path: "docs/guide.md" })).status).toBe(401);
+  });
+  it("forgetting a person drops theirs only, and an answer still on its way is not kept", async () => {
+    await read();
+    const one = heldCount();
+    as("bob");
+    await read();
+    forgetPerson("1");
+    expect(heldCount()).toBe(one);
+    as("alice");
+    const asked = currentGeneration();
+    forgetPerson("1");
+    hold("1", "a", "/x", { etag: "e", body: "b" }, asked);
+    expect(heldCount()).toBe(one);
   });
 });

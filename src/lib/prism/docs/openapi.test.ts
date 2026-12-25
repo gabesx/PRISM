@@ -74,6 +74,19 @@ describe("readOpenApi", () => {
     expect(parseStructured(`a: &a [x]\n${Array.from({ length: 300 }, (_, i) => `k${i}: *a`).join("\n")}`, "yaml")).toBeNull();
     expect(parseStructured("x".repeat(1_000_001), "json")).toBeNull();
   });
+  it("does not mistake bold words for aliases", () => {
+    expect(readOpenApi(`openapi: 3.0.0\ninfo: { title: T, version: "1", description: "${"**Note** *see* ".repeat(300)}" }\npaths: {}`, "yaml")?.title).toBe("T");
+  });
+  it("does not multiply nested aliases into text (a few hundred bytes must not stall the server)", () => {
+    let s = "openapi: 3.0.0\nx0: &a0 [z,z,z,z,z,z,z,z,z,z]\n";
+    for (let i = 1; i <= 9; i++) s += `x${i}: &a${i} [${Array(10).fill(`*a${i - 1}`).join(",")}]\n`;
+    const v = readOpenApi(`${s}components: { schemas: { A: { enum: [*a9, b] } } }\n`, "yaml")!;
+    expect(v.schemas[0].schema.label).toBe("enum(object | b)");
+  });
+  it("a merge key copies nothing while loading (if js-yaml ever changes that, merges need a limit of their own)", () => {
+    expect(parseStructured("a: &a { x: 1 }\nb: { <<: *a }", "yaml")).toEqual({ a: { x: 1 }, b: { "<<": { x: 1 } } });
+    expect(parseStructured("a: &a { x: 1 }\nb: { !!merge x: *a }", "yaml")).toBeNull();
+  });
   it("reads JSON too, and never follows a remote reference", () => {
     const j = readOpenApi(JSON.stringify({ openapi: "3.1.0", info: { title: "J", version: "1" }, paths: { "/x": { get: { responses: { "200": { description: "ok", content: { "text/plain": { schema: { $ref: "https://evil.example/s.json" } } } } } } } } }), "json")!;
     expect(j.operations[0].responses[0].contents[0].schema!.label).toBe("any");

@@ -1,14 +1,20 @@
 import { unified } from "unified";
 import remarkParse from "remark-parse";
 import remarkGfm from "remark-gfm";
+import remarkMath from "remark-math";
 import { GITHUB_WEB_URL } from "../constants";
 
-// Two small remark plugins that give GitHub's own Markdown extras without ever interpreting raw HTML:
+// Small remark plugins that give GitHub's own Markdown extras without ever passing raw HTML on:
 //   remarkCallouts  "> [!NOTE]" (also TIP, IMPORTANT, WARNING, CAUTION) becomes a labelled callout
 //   remarkDetails   "<details><summary>Title</summary> ... </details>" becomes a collapsible section. Only that exact shape is recognised, and the
-//                   summary is kept as plain text; any other raw HTML is still shown as text.
+//                   summary is kept as plain text
+// Other raw HTML is the business of htmlSubset.ts.
 
-type Node = { type: string; value?: string; children?: Node[]; data?: Record<string, unknown> };
+type Point = { line: number };
+type Node = { type: string; value?: string; children?: Node[]; data?: Record<string, unknown>; position?: { start: Point; end: Point } };
+
+/** The syntax every reader of a document must agree on (parse.ts and the page): GitHub-flavoured Markdown, and math in double dollars only. */
+export const MATH_OPTIONS = { singleDollarTextMath: false } as const;
 
 const CALLOUT = /^\[!(NOTE|TIP|IMPORTANT|WARNING|CAUTION)\][ \t]*\n?/i;
 
@@ -43,6 +49,11 @@ function section(open: boolean, summary: string | undefined, body: Node[]): Node
   return { type: "details", data: { hName: "details", ...(open ? { hProperties: { open: true } } : {}) }, children: [head, ...body] };
 }
 
+function shiftLines(node: Node, by: number) {
+  if (node.position) node.position = { start: { ...node.position.start, line: node.position.start.line + by }, end: { ...node.position.end, line: node.position.end.line + by } };
+  for (const c of node.children ?? []) shiftLines(c, by);
+}
+
 function details(children: Node[], depth: number): Node[] {
   const out: Node[] = [];
   const stack: { open: boolean; summary?: string; kids: Node[]; opener: Node }[] = [];
@@ -51,7 +62,9 @@ function details(children: Node[], depth: number): Node[] {
     const html = n.type === "html" ? (n.value ?? "").trim() : null;
     let m: RegExpExecArray | null;
     if (html !== null && depth < MAX_DEPTH && (m = FULL.exec(html))) {
-      const body = unified().use(remarkParse).use(remarkGfm).parse(m[3]) as Node;
+      const body = unified().use(remarkParse).use(remarkGfm).use(remarkMath, MATH_OPTIONS).parse(m[3]) as Node;
+      const before = html.slice(0, html.lastIndexOf(m[3] + "</")); // the body was parsed on its own: put its line numbers back where they are in the file
+      shiftLines(body, (n.position?.start.line ?? 1) - 1 + (before.match(/\n/g)?.length ?? 0));
       push(section(Boolean(m[1]), m[2], details(body.children ?? [], depth + 1)));
     } else if (html !== null && stack.length < MAX_DEPTH && (m = OPEN.exec(html))) {
       stack.push({ open: Boolean(m[1]), summary: m[2], kids: [], opener: n });

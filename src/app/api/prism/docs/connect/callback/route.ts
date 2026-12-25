@@ -1,19 +1,16 @@
-import { timingSafeEqual } from "node:crypto";
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/db";
 import { prismGate } from "@/lib/prism/gate";
 import { errorCode } from "@/lib/prism/github/errors";
 import { buildCallbackUrl, requestOriginOf } from "@/lib/prism/docs/credentials";
 import { saveConnection } from "@/lib/prism/docs/connection";
-import { OAUTH_COOKIE, readOauthCookie, RETURN_PATH } from "@/lib/prism/docs/oauthCookie";
+import { OAUTH_COOKIE, readOauthCookie, RETURN_PATH, sameState } from "@/lib/prism/docs/oauthCookie";
 import { docsLinkingEnabled } from "@/lib/prism/flags";
 import { docsScope } from "@/lib/prism/docs/service";
 import { exchangeCode, fetchGithubUser, revokeToken } from "@/lib/prism/docs/userAuth";
 
 // The return from github.com. Order: PRISM session and capability, the state cookie (bound to THIS user and compared in constant time), then the
 // code exchange, then the stable numeric GitHub user id. Nothing GitHub sends back is echoed into the redirect: only a fixed error code.
-
-const same = (a: string, b: string) => a.length === b.length && timingSafeEqual(Buffer.from(a), Buffer.from(b));
 
 export async function GET(req: NextRequest) {
   const gate = await prismGate("prism_access");
@@ -32,7 +29,7 @@ export async function GET(req: NextRequest) {
   const q = req.nextUrl.searchParams;
   const state = q.get("state") ?? "";
   const code = q.get("code") ?? "";
-  if (!cookie || cookie.u !== gate.user.id || !state || !same(state, cookie.s)) return done(RETURN_PATH, "state");
+  if (!cookie || cookie.u !== gate.user.id || !state || !sameState(state, cookie.s)) return done(RETURN_PATH, "state");
   if (q.get("error") || !code || code.length > 200) return done(cookie.n, "denied"); // the person cancelled, or GitHub refused
   const scope = await docsScope();
   const callback = buildCallbackUrl(requestOriginOf(req.headers)); // identical to the URL the authorization request used

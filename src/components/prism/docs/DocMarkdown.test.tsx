@@ -1,6 +1,8 @@
+import { readFileSync } from "node:fs";
+import { embeddedImagePaths } from "@/lib/prism/docs/references";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
-import DocMarkdown from "./DocMarkdown";
+import DocMarkdown, { shownSize } from "./DocMarkdown";
 
 const ctx = { repoId: "42", docPath: "docs/guide/intro.md", openable: new Set(["README.md", "docs/other.md", "docs/guide/intro.md", "docs/guide/two words.md"]) };
 const html = (md: string) => renderToStaticMarkup(<DocMarkdown markdown={md} ctx={ctx} />);
@@ -64,7 +66,57 @@ describe("DocMarkdown", () => {
   });
 });
 
+describe("DocMarkdown raw HTML and linked pictures", () => {
+  it("draws the safe part of HTML with the ordinary rules, shows the rest as its own source, and leaves comments out", () => {
+    const out = html('<p align="center"><img src="logo.png" width="120"></p>\n\nPress <kbd>Ctrl</kbd> now<!-- hidden -->.\n\n<!-- a\nnote -->\n\n<video src="x.mp4"></video>\n\n| a |\n|---|\n| x<br>y |');
+    expect(out).toMatch(/<p class="[^"]*text-center[^"]*">.*<img src="\/api\/prism\/docs\/image\?[^"]*path=docs%2Fguide%2Flogo\.png[^"]*"[^>]*width="120"/);
+    expect(out).toMatch(/Press <kbd[^>]*>Ctrl<\/kbd> now\./);
+    expect(out).toContain("&lt;video src=&quot;x.mp4&quot;&gt;&lt;/video&gt;");
+    expect(out).not.toMatch(/hidden|note --/);
+    expect(out).toMatch(/x<br\/>\s*y/);
+  });
+  it("hostile HTML: no script, handler, style, frame, form, foreign address or foreign picture reaches the page", () => {
+    const hostile = [
+      "<script>alert(1)</script>", "<img src=x onerror=alert(1)>", '<img src="https://evil.example/p.png">', '<img src="//evil.example/p.png">', '<img src="data:image/svg+xml,<svg onload=alert(1)>">',
+      '<a href="javascript:alert(1)">a</a>', '<a href="java&#115;cript:alert(1)">b</a>', '<a href="&#x6A;avascript&colon;alert(1)">c</a>', '<a href=" javascript:alert(1)">d</a>', '<a href="data:text/html,x">e</a>', '<a href="vbscript:x">f</a>',
+      '<p style="position:fixed;inset:0" class="fixed" onclick="x()">g</p>', '<div onmouseover=alert(1) align="center;x">h</div>', '<iframe src="https://evil.example"></iframe>', '<form action="https://evil.example"><input name=q></form>', '<svg onload=alert(1)></svg>', "<style>*{display:none}</style>",
+      '<base href="https://evil.example/">', '<meta http-equiv=refresh content="0;url=https://evil.example">', '<link rel=stylesheet href="https://evil.example/x.css">', '<object data="x"></object>', '<a href="x.md" target="_top" download ping="https://evil.example">i</a>',
+      '<img src="x.png" srcset="https://evil.example/2.png 2x">', '<picture><source srcset="https://evil.example/3.png"><img src="x.png"></picture>', '<scr<script>ipt>alert(1)</script>', '<a name="x" id="__next" onfocus=alert(1) autofocus>j</a>', '<kbd/onclick=alert(1)>k</kbd>', "<math><mtext></p><img src=x onerror=alert(1)>",
+    ];
+    for (const block of [...hostile, ...hostile.map((h) => `text ${h} text`), ...hostile.map((h) => `<div>${h}</div>`), ...hostile.map((h) => `<details><summary>${h}</summary>\n\n${h}\n</details>`)]) {
+      const out = html(block);
+      const tags = [...out.matchAll(/<([a-z][a-z0-9]*)((?:\s+[a-zA-Z-]+(?:="[^"]*")?)*)\s*\/?>/g)]; // React escapes text, so whatever looks like a tag here is one
+      for (const [, tag, attrs] of tags) {
+        expect(["a", "p", "div", "span", "img", "button", "kbd", "details", "summary", "br"], block).toContain(tag);
+        expect(attrs, block).not.toMatch(/\s(on[a-z]+|style|srcset|srcSet|target="_top"|ping|download|autofocus|action|name)\b/i);
+        for (const [, url] of attrs.matchAll(/\s(?:href|src)="([^"]*)"/g)) {
+          if (tag === "img") expect(url, block).toMatch(/^\/api\/prism\/docs\/image\?repositoryId=/);
+          else expect(url, block).toMatch(/^(#|\/prism\/docs\/|https:\/\/evil\.example)/); // a visible link to a web address is allowed, as in Markdown
+        }
+        expect(attrs, block).not.toMatch(/class="fixed"|id="__next"/);
+      }
+    }
+  });
+  it("a picture named in HTML is one the image endpoint will serve, and only a repository picture is", () => {
+    expect([...embeddedImagePaths('<p><img src="a.png"></p>\n\nx <img src="../b.png"> <img src="https://e.example/c.png"> <img src="../../../../etc/d.png">\n\n`<img src="e.png">`', "docs/x/y.md")]).toEqual(["docs/x/a.png", "docs/b.png"]);
+  });
+  it("never puts a button or a second link inside a link: a badge and a linked picture follow the link", () => {
+    const out = html("[![build](https://img.example/x.svg)](https://ci.example/) [![pic](b.png)](https://ci.example/)");
+    for (const [link] of out.matchAll(/<a [\s\S]*?<\/a>/g)) expect(link.slice(2)).not.toMatch(/<a |<button/);
+    expect(out.match(/<a /g)).toHaveLength(2);
+    expect(out).toContain("Image: build (not loaded)");
+    expect(out).toMatch(/<img[^>]*path=docs%2Fguide%2Fb\.png/);
+  });
+});
+
 describe("DocMarkdown SQL tables", () => {
+  it("uses no colour that the dark theme turns light: the cards are dark in both themes", () => {
+    const card = html("```sql\nCREATE TABLE a (id INT PRIMARY KEY, b INT);\n```").match(/<table[\s\S]*<\/table>/)![0];
+    const css = readFileSync("src/app/globals.css", "utf8").match(/\n\.dark \{[\s\S]*?\n\}/)![0];
+    const remapped = [...css.matchAll(/--color-([a-z]+-\d+):/g)].map((m) => m[1]);
+    expect(remapped).toContain("slate-900");
+    for (const c of remapped) expect(card, c).not.toMatch(new RegExp(`-${c}(?![0-9])`));
+  });
   it("shows a CREATE TABLE as a table card with key badges, and keeps the SQL behind a details toggle", () => {
     const out = renderToStaticMarkup(<DocMarkdown markdown={["```sql", "CREATE TABLE events (", "  id UUID PRIMARY KEY,", "  code VARCHAR(6) UNIQUE NOT NULL,", "  title TEXT NOT NULL", ");", "```"].join("\n")} ctx={ctx} />);
     expect(out).toContain("<caption");
@@ -131,8 +183,10 @@ describe("DocMarkdown footnotes, math and autolinks", () => {
     const out = html("Claim[^1].\n\n[^1]: The source.");
     expect(out).toContain("<sup>");
     expect(out).toContain("The source.");
-    expect(out).toMatch(/href="#[^"]*fn-1"/);
-    expect(out).toMatch(/href="#[^"]*fnref-1"/);
+    for (const [, target] of out.matchAll(/href="#([^"]*fn[^"]*)"/g)) expect(out, target).toContain(`id="${target}"`); // every link has somewhere to go
+    expect(out.match(/href="#[^"]*fn[^"]*"/g)).toHaveLength(2);
+    expect(out).toContain('aria-describedby="footnote-label"');
+    expect(out).toContain('id="footnote-label"');
   });
   it("typesets $$ math, ```math blocks and display math with KaTeX, and leaves a price like $5 and $10 alone", () => {
     expect(html("Inline $$x^2$$ here")).toContain("katex");
@@ -215,5 +269,16 @@ describe("OpenApiView and DocMeta", () => {
     expect(imgs[1]).not.toMatch(/ (width|height)=/);
     expect(imgs[1]).not.toContain("aspect-ratio");
     expect(html("![a](pic.png)")).not.toMatch(/<img[^>]* (width|height)=/);
+  });
+});
+
+describe("shownSize", () => {
+  const real = { width: 800, height: 400 };
+  it("follows the size asked for in the picture's own proportions, and guesses nothing", () => {
+    expect(shownSize({ width: 200, height: 999 }, real)).toEqual({ width: 200, height: 100 });
+    expect(shownSize({ height: 100 }, real)).toEqual({ width: 200, height: 100 });
+    expect(shownSize({ width: 200 }, undefined)).toEqual({ width: 200, height: undefined });
+    expect(shownSize({}, real)).toEqual(real);
+    expect(shownSize({ width: "1e9;x" }, undefined)).toEqual({ width: undefined, height: undefined });
   });
 });

@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { PrismGithubError } from "../github/errors";
 import { authorizeUrl, exchangeCode, fetchGithubUser, newState, pkcePair, refreshTokens, revokeToken } from "./userAuth";
-import { readOauthCookie, safeNext } from "./oauthCookie";
+import { readOauthCookie, safeNext, sameState } from "./oauthCookie";
 
 const cfg = { clientId: "Iv1.abcdef123456", clientSecret: "s3cret-value" };
 const NOW = Date.parse("2026-11-27T10:00:00Z");
@@ -75,6 +75,26 @@ describe("the state cookie and the return address", () => {
   it("lands only on a GitHub Docs page of ours", () => {
     expect(safeNext("/prism/docs/42/docs/guide.md")).toBe("/prism/docs/42/docs/guide.md");
     for (const bad of ["https://evil.example", "//evil.example", "/prism", "/prism/docs/../../settings", "/prism/docs//x", "/settings?tab=integrations", "/settings", "javascript:alert(1)", null, ""]) expect(safeNext(bad as never), String(bad)).toBe("/prism/docs");
+  });
+  it("keeps the document and the branch that were being opened", () => {
+    for (const good of ["/prism/docs", "/prism/docs/42", "/prism/docs/42?ref=feat%2Fx", "/prism/docs/42/docs/two%20words%20(1).md?ref=v1.2"]) expect(safeNext(good), good).toBe(good);
+  });
+  it("never leaves /prism/docs on this site, whatever is asked for", () => {
+    const hostile = [
+      "/prism/docs/%2e%2e/%2e%2e/settings", "/prism/docs/%2E%2E/settings", "/prism/docs/.%2e/settings", "/prism/docsx", "/prism/docs?next=//evil.example", "/prism/docs?ref=a&connect_error=x",
+      "/prism/docs?ref=a#x", "/prism/docs#//evil.example", "/prism/docs\\..\\x", "/\\evil.example", "\\\\evil.example", "/prism/docs/x\n//evil.example", "/prism/docs/x\r\nSet-Cookie: a=b", " /prism/docs", "/prism/docs/@evil.example:80//x", `/prism/docs/${"a".repeat(3000)}`,
+    ];
+    for (const bad of hostile) expect(safeNext(bad), bad).toBe("/prism/docs");
+    for (const v of [...hostile, "/prism/docs/%2f%2fevil.example", "/prism/docs/./x", "/prism/docs/%5c%5cevil.example"]) {
+      const u = new URL(safeNext(v), "https://prism.example/api/prism/docs/connect/callback");
+      expect(u.origin, v).toBe("https://prism.example");
+      expect(u.pathname, v).toMatch(/^\/prism\/docs(\/|$)/);
+    }
+  });
+  it("compares the state by bytes, so a non-ASCII one is a mismatch and not a crash", () => {
+    expect(sameState("abc", "abc")).toBe(true);
+    expect(sameState("abd", "abc")).toBe(false);
+    expect(sameState("\u00e9", "a")).toBe(false);
   });
   it("a tampered or malformed cookie reads as nothing", () => {
     const good = Buffer.from(JSON.stringify({ s: "a", v: "b", u: 1, n: "/prism/docs" })).toString("base64url");
