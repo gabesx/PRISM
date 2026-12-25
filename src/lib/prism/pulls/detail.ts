@@ -1,24 +1,26 @@
 import { cache } from "react";
-import type { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/db";
 import { TtlCache } from "../cache";
 import { GITHUB_WEB_URL } from "../constants";
 import { fetchPullRequestCommits, fetchPullRequestFiles } from "../github/pulls";
 import { failureReason, readerForRepository, type OnDemandFailure } from "../github/onDemand";
-import { readableRepositoryIds } from "../scope";
-import { buildConversation, type Thread, type TimelineEvent } from "./conversation";
+import { findAuthorised } from "./authorised";
+import { buildConversation, buildThreads, type Thread, type TimelineEvent } from "./conversation";
 import { fileAnchor, normaliseStatus, type FileStatus } from "./diff";
+import { EXECUTOR_NAME_SELECT, executorName } from "./executorName";
+import { latestReviews, type Reviewer } from "./reviewers";
 import { summarizeChecks, safeHttpsUrl, type ChecksSummary } from "./checks";
 
 // Everything a pull request page shows. EVERY loader here starts the same way: find the pull request among the repositories the person has an active
-// grant on (readableRepositoryIds, read from the database right now); if it is not there, the answer is `null` (the page shows "not found", which is
+// grant on (findAuthorised, read from the database right now); if it is not there, the answer is `null` (the page shows "not found", which is
 // exactly what a pull request that does not exist looks like). Nothing is looked up, fetched or served from a cache before that check.
 
-export type Reviewer = { login: string; state: string };
 export type PrDetail = {
   id: number;
   repositoryId: number;
   repository: string;
+  /** GitHub's numeric id of the repository, as text: what GitHub Docs addresses it by */
+  repositoryGithubId: string;
   number: number;
   title: string;
   state: "open" | "closed" | "merged";
@@ -54,7 +56,7 @@ export type PrDetail = {
   executor: { id: number; name: string } | null;
   requestedReviewers: string[];
   requestedTeams: string[];
-  /** each reviewer's newest decisive review (approved / changes_requested / dismissed) */
+  /** what each reviewer last did: approved / changes_requested / dismissed, or commented when that is all they did */
   reviewers: Reviewer[];
   checks: ChecksSummary;
 };
@@ -64,38 +66,22 @@ const githubUrl = (u: string | null): string | null => {
   return s && new URL(s).hostname === "github.com" ? s : null;
 };
 
-async function authorised(userId: number, id: number): Promise<Prisma.PrismPullRequestWhereInput | null> {
-  const repoIds = await readableRepositoryIds(userId);
-  return repoIds.length ? { id, repositoryId: { in: repoIds } } : null;
-}
-
 /** The header, sidebar and summary data of one pull request, or null if the person may not open it (or it does not exist). */
 export const loadPullRequest = cache(async (userId: number, id: number): Promise<PrDetail | null> => {
-  const where = await authorised(userId, id);
-  if (!where || !Number.isSafeInteger(id) || id <= 0) return null;
-  const r = await prisma.prismPullRequest.findFirst({
-    where,
-    include: { repository: { select: { fullName: true } }, labels: { orderBy: { name: "asc" } }, people: { orderBy: { login: "asc" } }, executor: { select: { person: { select: { id: true, name: true, user: { select: { name: true } } } } } }, reviews: { select: { authorLogin: true, state: true, submittedAt: true } } },
+  const r = await findAuthorised(userId, id, {
+    include: { repository: { select: { fullName: true, githubId: true } }, labels: { orderBy: { name: "asc" } }, people: { orderBy: { login: "asc" } }, executor: { select: { person: { select: { id: true, ...EXECUTOR_NAME_SELECT } } } }, reviews: { select: { authorLogin: true, state: true, submittedAt: true } } },
   });
   if (!r) return null;
   const who = (role: string) => r.people.filter((p) => p.role === role).map((p) => p.login);
-  const latest = new Map<string, { login: string; state: string; at: number }>();
-  for (const v of r.reviews) {
-    if (!v.authorLogin || (v.state !== "APPROVED" && v.state !== "CHANGES_REQUESTED" && v.state !== "DISMISSED")) continue;
-    const k = v.authorLogin.toLowerCase();
-    const at = v.submittedAt?.getTime() ?? 0;
-    const prev = latest.get(k);
-    if (!prev || at >= prev.at) latest.set(k, { login: v.authorLogin, state: v.state.toLowerCase(), at });
-  }
   const checkRows = r.headSha ? await prisma.prismCheck.findMany({ where: { repositoryId: r.repositoryId, headSha: r.headSha } }) : [];
   return {
-    id: r.id, repositoryId: r.repositoryId, repository: r.repository.fullName, number: r.number, title: r.title, state: r.state as PrDetail["state"], isDraft: r.isDraft, url: githubUrl(r.url), body: r.body,
+    id: r.id, repositoryId: r.repositoryId, repository: r.repository.fullName, repositoryGithubId: r.repository.githubId.toString(), number: r.number, title: r.title, state: r.state as PrDetail["state"], isDraft: r.isDraft, url: githubUrl(r.url), body: r.body,
     authorLogin: r.authorLogin, authorIsBot: r.authorType === "Bot", baseRef: r.baseRef, headRef: r.headRef, headSha: r.headSha, headRepoFullName: r.headRepoFullName,
     isFork: !!r.headRepoFullName && r.headRepoFullName.toLowerCase() !== r.repository.fullName.toLowerCase(), additions: r.additions, deletions: r.deletions, changedFiles: r.changedFiles, commitCount: r.commitCount, commentCount: r.commentCount,
     reviewState: r.reviewState, reviewDecision: r.reviewDecision, milestone: r.milestoneTitle ? { title: r.milestoneTitle, number: r.milestoneNumber } : null, mergedBy: r.mergedByLogin,
     createdAt: r.createdAtSrc.toISOString(), updatedAt: r.updatedAtSrc.toISOString(), closedAt: r.closedAt?.toISOString() ?? null, mergedAt: r.mergedAt?.toISOString() ?? null, syncedAt: r.syncedAt.toISOString(), conversationSyncedAt: r.conversationSyncedAt?.toISOString() ?? null,
-    labels: r.labels.map((l) => ({ name: l.name, color: l.color })), assignees: who("assignee"), executor: r.executor ? { id: r.executor.person.id, name: r.executor.person.user?.name ?? r.executor.person.name } : null, requestedReviewers: who("requested_reviewer"), requestedTeams: who("requested_team"),
-    reviewers: [...latest.values()].sort((a, b) => a.login.localeCompare(b.login)).map((v) => ({ login: v.login, state: v.state })),
+    labels: r.labels.map((l) => ({ name: l.name, color: l.color })), assignees: who("assignee"), executor: r.executor ? { id: r.executor.person.id, name: executorName(r.executor.person) } : null, requestedReviewers: who("requested_reviewer"), requestedTeams: who("requested_team"),
+    reviewers: latestReviews(r.reviews, r.authorLogin),
     checks: summarizeChecks(checkRows, r.checkPartial),
   };
 });
@@ -104,9 +90,7 @@ export type ConversationData = { events: TimelineEvent[]; synced: boolean; comme
 
 /** The conversation, from the synchronised rows. `synced` is false until the conversation of this pull request has been read from GitHub at least once. */
 export async function loadConversation(userId: number, id: number): Promise<ConversationData | null> {
-  const where = await authorised(userId, id);
-  if (!where || !Number.isSafeInteger(id) || id <= 0) return null;
-  const r = await prisma.prismPullRequest.findFirst({ where, include: { reviews: true, comments: true } });
+  const r = await findAuthorised(userId, id, { include: { reviews: true, comments: true } });
   if (!r) return null;
   return {
     events: buildConversation({ createdAt: r.createdAtSrc, authorLogin: r.authorLogin, authorType: r.authorType, body: r.body }, r.reviews, r.comments),
@@ -128,9 +112,7 @@ export const clearCommitCache = () => commitCache.clear();
  * (keyed by repository, pull request and head commit, so a force push is never answered with the old list).
  */
 export async function loadCommits(userId: number, id: number, deps: Parameters<typeof readerForRepository>[1] = {}): Promise<CommitsResult | null> {
-  const where = await authorised(userId, id);
-  if (!where || !Number.isSafeInteger(id) || id <= 0) return null;
-  const r = await prisma.prismPullRequest.findFirst({ where, select: { repositoryId: true, number: true, headSha: true } });
+  const r = await findAuthorised(userId, id, { select: { repositoryId: true, number: true, headSha: true, commitCount: true } });
   if (!r) return null;
   const key = `${r.repositoryId}:${r.number}:${r.headSha ?? ""}`;
   const hit = commitCache.get(key);
@@ -150,7 +132,8 @@ export async function loadCommits(userId: number, id: number, deps: Parameters<t
         url: `${GITHUB_WEB_URL}/${got.fullName}/commit/${c.sha}`,
       });
     }
-    const list: CommitList = { items, complete: raw.complete };
+    // GitHub's own count is the better judge: its list stops at 250 commits, and a pull request can have exactly 250.
+    const list: CommitList = { items, complete: r.commitCount !== null ? raw.items.length >= r.commitCount : raw.complete };
     commitCache.set(key, list);
     return { ok: true, commits: list, cached: false };
   } catch (e) {
@@ -189,14 +172,10 @@ export const clearFileCache = () => fileCache.clear();
  * files endpoint returns.
  */
 export async function loadFiles(userId: number, id: number, deps: Parameters<typeof readerForRepository>[1] = {}): Promise<FilesResult | null> {
-  const where = await authorised(userId, id);
-  if (!where || !Number.isSafeInteger(id) || id <= 0) return null;
-  const r = await prisma.prismPullRequest.findFirst({ where, select: { id: true, repositoryId: true, number: true, headSha: true } });
+  const r = await findAuthorised(userId, id, { select: { id: true, repositoryId: true, number: true, headSha: true } });
   if (!r) return null;
   const comments = await prisma.prismPrComment.findMany({ where: { pullRequestId: r.id, kind: "review" } });
-  const threads = buildConversation({ createdAt: new Date(0), authorLogin: null, authorType: null, body: null }, [], comments)
-    .flatMap((e) => (e.type === "thread" ? [e.thread] : []))
-    .filter((t) => t.comments.some((c) => !c.deleted));
+  const threads = buildThreads(comments).map((t) => t.thread).filter((t) => t.comments.some((c) => !c.deleted));
   const key = `${r.repositoryId}:${r.number}:${r.headSha ?? ""}`;
   const hit = fileCache.get(key);
   if (hit) return { ok: true, data: { list: hit, threads, headSha: r.headSha, cached: true } };

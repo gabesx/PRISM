@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { buildConversation, type CommentRowIn, type ReviewRowIn } from "./conversation";
+import { buildThreads, buildConversation, type CommentRowIn, type ReviewRowIn } from "./conversation";
 
 const D = (day: number, h = 0) => new Date(Date.UTC(2026, 10, day, h));
 const pr = { createdAt: D(1), authorLogin: "Alice", authorType: "User", body: "The description" };
@@ -79,5 +79,14 @@ describe("buildConversation", () => {
   });
   it("copes with an empty description and nothing else", () => {
     expect(buildConversation({ ...pr, body: null }, [], [])).toEqual([{ type: "description", at: D(1).toISOString(), author: { login: "Alice", isBot: false }, body: null }]);
+  });
+});
+
+describe("buildThreads", () => {
+  it("groups replies under their root, ignores conversation comments, and matches what the conversation shows", () => {
+    const rows = [comment(1), inline(2, { createdAtSrc: D(3) }), inline(3, { inReplyToGithubId: BigInt(2), createdAtSrc: D(4) }), inline(4, { createdAtSrc: D(5) })];
+    const threads = buildThreads(rows).map((t) => t.thread);
+    expect(threads.map((t) => t.comments.map((c) => c.githubId))).toEqual([["2", "3"], ["4"]]);
+    expect(buildConversation(pr, [], rows).flatMap((e) => (e.type === "thread" ? [e.thread] : []))).toEqual(threads);
   });
 });

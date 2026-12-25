@@ -48,14 +48,10 @@ function toComment(c: CommentRowIn): ThreadComment {
 
 const byTime = (a: { createdAtSrc: Date; githubId: bigint }, b: { createdAtSrc: Date; githubId: bigint }) => a.createdAtSrc.getTime() - b.createdAtSrc.getTime() || (a.githubId < b.githubId ? -1 : a.githubId > b.githubId ? 1 : 0);
 
-export function buildConversation(pr: PrInput, reviews: ReviewRowIn[], comments: CommentRowIn[]): TimelineEvent[] {
-  const events: { sort: number; order: number; id: bigint; event: TimelineEvent }[] = [];
-  events.push({ sort: pr.createdAt.getTime(), order: 0, id: BigInt(0), event: { type: "description", at: pr.createdAt.toISOString(), author: author(pr.authorLogin, pr.authorType), body: pr.body } });
+export type BuiltThread = { root: CommentRowIn; thread: Thread };
 
-  for (const c of comments.filter((x) => x.kind === "issue").sort(byTime)) {
-    events.push({ sort: c.createdAtSrc.getTime(), order: 1, id: c.githubId, event: { type: "comment", at: c.createdAtSrc.toISOString(), comment: toComment(c) } });
-  }
-
+/** The inline review comments as threads, in the order they were started. Conversation comments among the rows are ignored. */
+export function buildThreads(comments: CommentRowIn[]): BuiltThread[] {
   // Inline comments -> threads. A reply points at the root of its thread (GitHub flattens threads to one level); a reply whose root we do not hold starts its own thread.
   const review = comments.filter((x) => x.kind === "review").sort(byTime);
   const byId = new Map(review.map((c) => [c.githubId.toString(), c]));
@@ -80,14 +76,25 @@ export function buildConversation(pr: PrInput, reviews: ReviewRowIn[], comments:
     const rootComment = toComment(t.root);
     return { rootId: t.root.githubId.toString(), location: rootComment.location, diffHunk: rootComment.diffHunk, comments: t.rows.sort(byTime).map(toComment) };
   };
+  return [...threads.values()].map((t) => ({ root: t.root, thread: toThread(t) }));
+}
 
+export function buildConversation(pr: PrInput, reviews: ReviewRowIn[], comments: CommentRowIn[]): TimelineEvent[] {
+  const events: { sort: number; order: number; id: bigint; event: TimelineEvent }[] = [];
+  events.push({ sort: pr.createdAt.getTime(), order: 0, id: BigInt(0), event: { type: "description", at: pr.createdAt.toISOString(), author: author(pr.authorLogin, pr.authorType), body: pr.body } });
+
+  for (const c of comments.filter((x) => x.kind === "issue").sort(byTime)) {
+    events.push({ sort: c.createdAtSrc.getTime(), order: 1, id: c.githubId, event: { type: "comment", at: c.createdAtSrc.toISOString(), comment: toComment(c) } });
+  }
+
+  const threads = buildThreads(comments);
   const reviewIds = new Set(reviews.map((r) => r.githubId.toString()));
   const attached = new Map<string, Thread[]>();
-  const standalone: { root: CommentRowIn; thread: Thread }[] = [];
-  for (const t of threads.values()) {
+  const standalone: BuiltThread[] = [];
+  for (const t of threads) {
     const rid = t.root.reviewGithubId?.toString();
-    if (rid && reviewIds.has(rid)) attached.set(rid, [...(attached.get(rid) ?? []), toThread(t)]);
-    else standalone.push({ root: t.root, thread: toThread(t) });
+    if (rid && reviewIds.has(rid)) attached.set(rid, [...(attached.get(rid) ?? []), t.thread]);
+    else standalone.push(t);
   }
   for (const r of reviews) {
     if (r.state === "PENDING") continue; // a pending review is the author's draft: GitHub shows it to nobody else

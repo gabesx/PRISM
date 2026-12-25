@@ -33,7 +33,7 @@ describe("ConversationView is read-only", () => {
   it("renders hostile comment text inert and shows deleted comments and deleted accounts plainly", () => {
     const events = conv([c(1, { body: "<script>alert(1)</script><img src=x onerror=alert(1)> [x](javascript:alert(1))" }), c(2, { deletedAt: D(5), body: "secret" }), c(3, { authorLogin: null, authorType: null })]);
     const html = renderToStaticMarkup(<ConversationView id={5} events={events} synced from={null} now={NOW} />);
-    expect(html).not.toMatch(/<script|<img|onerror=|href="javascript:/i);
+    expect(html).not.toMatch(/<script|<img|<[a-z][^>]*\sonerror=|href="javascript:/i); // raw HTML is shown as escaped text, so only real elements count
     expect(html).toContain("This comment was deleted on GitHub.");
     expect(html).not.toContain("secret");
     expect(html).toContain("A deleted account");
@@ -110,5 +110,23 @@ describe("pageContext: a pull request the person may not open is notFound()", ()
     vi.doUnmock("next/navigation");
     vi.doUnmock("@/lib/prism/gate");
     vi.doUnmock("@/lib/prism/pulls/detail");
+  });
+});
+
+describe("ChecksView: two checks with the same name", () => {
+  it("gives each its own key, so neither replaces the other when the list changes", () => {
+    const row = { kind: "check_run", name: "test", status: "completed", conclusion: "success", detailsUrl: null, startedAt: null, completedAt: null };
+    const tree = ChecksView({ summary: summarizeChecks([row, { ...row, conclusion: "failure" }], false), headSha: null });
+    const keys: (string | null)[] = [];
+    const walk = (n: unknown): void => {
+      if (Array.isArray(n)) return n.forEach(walk);
+      const el = n as { type?: unknown; key?: string | null; props?: { children?: unknown } } | null;
+      if (!el || typeof el !== "object") return;
+      if (el.type === "li") keys.push(el.key ?? null);
+      walk(el.props?.children);
+    };
+    walk(tree);
+    expect(keys).toHaveLength(2);
+    expect(new Set(keys).size).toBe(2);
   });
 });

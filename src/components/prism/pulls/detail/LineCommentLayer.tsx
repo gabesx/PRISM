@@ -4,14 +4,14 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { NoteForm } from "./NoteForm";
 
-type Open = { path: string; line: number; side: "L" | "R"; cell: HTMLTableCellElement };
+type Open = { path: string; line: number; side: "L" | "R"; headSha: string | null; cell: HTMLTableCellElement };
 
 /**
  * Makes the "+" buttons in a diff's gutter work, GitHub style: click one and a comment box opens in a row right under that line (after any comments already
  * there). The diff itself stays server-rendered and light: the buttons are plain buttons carrying `data-add-comment`, `data-line` and `data-side`, and this
  * one component per file listens for clicks on them, so no per-line client component is shipped. The box is a dashboard-only comment: nothing goes to GitHub.
  */
-export default function LineCommentLayer({ pullRequestId, path, columns, children }: { pullRequestId: number; path: string; columns: number; children: React.ReactNode }) {
+export default function LineCommentLayer({ pullRequestId, path, headSha, columns, children }: { pullRequestId: number; path: string; headSha: string | null; columns: number; children: React.ReactNode }) {
   const [open, setOpen] = useState<Open | null>(null);
   const rowRef = useRef<HTMLTableRowElement | null>(null);
 
@@ -43,7 +43,7 @@ export default function LineCommentLayer({ pullRequestId, path, columns, childre
     row.appendChild(cell);
     after.after(row);
     rowRef.current = row;
-    setOpen({ path, line, side, cell });
+    setOpen({ path, line, side, headSha, cell }); // the commit shown when the box was opened, even if the page refreshes meanwhile
   }
 
   return (
@@ -55,7 +55,7 @@ export default function LineCommentLayer({ pullRequestId, path, columns, childre
             <p className="mb-2 text-xs text-slate-600">
               Comment on {open.side === "L" ? "old" : "new"} line {open.line} · only in this dashboard, not sent to GitHub
             </p>
-            <NoteForm pullRequestId={pullRequestId} location={{ path: open.path, line: open.line, side: open.side }} label={`Comment on line ${open.line}…`} submitLabel="Comment" onDone={close} />
+            <NoteForm pullRequestId={pullRequestId} location={{ path: open.path, line: open.line, side: open.side, commitSha: open.headSha }} label={`Comment on line ${open.line}…`} submitLabel="Comment" onDone={close} />
           </div>,
           open.cell
         )}

@@ -1,23 +1,24 @@
 import Link from "next/link";
-import hljs from "highlight.js/lib/common";
-import { FileCode, FileMinus, FilePlus, FileText, Folder } from "lucide-react";
+import { FileCode, FileMinus, FilePlus } from "lucide-react";
+import { docHref } from "@/lib/prism/docs/href";
+import { fileKind } from "@/lib/prism/docs/paths";
 import type { ChangedFile, FilesData } from "@/lib/prism/pulls/detail";
-import { buildTree, languageForPath, parsePatch, placeThreads, toSplitRows, type DiffLine, type NotPlacedReason, type Placement, type TreeNode } from "@/lib/prism/pulls/diff";
+import { buildTree, languageForPath, placeThreads, type NotPlacedReason } from "@/lib/prism/pulls/diff";
 import { filesQuery, matchesFile, type FilesParams } from "@/lib/prism/pulls/filesParams";
 import { fromForView, viewForFrom } from "@/lib/prism/pulls/http";
-import { lineKey, placeNotes, type NotePlacement } from "@/lib/prism/pulls/noteLines";
+import { placeNotes } from "@/lib/prism/pulls/noteLines";
 import type { NoteThread, NotesView } from "@/lib/prism/pulls/notes";
 import { ThreadComments } from "./ConversationView";
 import { NoteThreadCard } from "./DashboardNotes";
+import { Split, Unified, type NoteCtx } from "./DiffTables";
+import FileTree from "./FileTree";
 import LineCommentLayer from "./LineCommentLayer";
+import { planRender } from "./renderPlan";
 
 // The Files changed tab: file tree, search and status filter, unified and side-by-side diffs with syntax highlighting, and the review threads under the
 // lines they belong to. GitHub's own threads are read-only (no reply, no resolve, no "viewed" checkbox). Dashboard comments, which live only in this dashboard and
 // are never sent to GitHub, can be added from a "+" in the gutter by someone who may comment (LineCommentLayer), and are shown under their line.
 // Server rendering; the controls are links, one GET form, and (for those who may comment) the gutter buttons.
-
-export const LARGE_FILE_LINES = 1500; // a file with more diff lines is shown only when asked for (`show`)
-export const RENDER_BUDGET_LINES = 6000; // total diff lines rendered on one page; later files wait for `show`
 
 const STATUS_LABEL: Record<string, string> = { added: "Added", removed: "Deleted", modified: "Modified", renamed: "Renamed", copied: "Copied", changed: "Changed" };
 const STATUS_TONE: Record<string, string> = { added: "bg-emerald-100 text-emerald-800", removed: "bg-red-100 text-red-800", modified: "bg-amber-100 text-amber-800", renamed: "bg-sky-100 text-sky-800", copied: "bg-sky-100 text-sky-800", changed: "bg-slate-100 text-slate-700" };
@@ -28,185 +29,7 @@ const REASON_TEXT: Record<NotPlacedReason, string> = {
   no_diff: "This file has no text diff to attach the comment to",
 };
 
-/** highlight.js output is escaped HTML (spans around the original text), safe to inject; very long lines and unknown languages are shown as plain text. */
-function Code({ text, lang }: { text: string; lang: string | null }) {
-  if (lang && text.length > 0 && text.length <= 600 && hljs.getLanguage(lang)) {
-    const html = hljs.highlight(text, { language: lang, ignoreIllegals: true }).value;
-    return <span className="hljs" dangerouslySetInnerHTML={{ __html: html }} />;
-  }
-  return <>{text}</>;
-}
-
-const ROW = { add: "bg-emerald-50", del: "bg-red-50", ctx: "", hunk: "bg-sky-50 text-sky-800", note: "text-slate-500 italic" } as const;
-const MARK = { add: "+", del: "-", ctx: " ", hunk: "", note: "" } as const;
-const NUM = "relative w-12 select-none px-2 text-right align-top text-xs text-slate-500";
-
-type NoteCtx = { id: number; place: NotePlacement; canAdd: boolean; headSha: string | null; canComment: boolean };
-
-/** The gutter "+" that opens the comment box under this line. Plain markup: LineCommentLayer listens for clicks on it. Visible on hover or keyboard focus. */
-function AddButton({ line, side }: { line: number; side: "L" | "R" }) {
-  return (
-    <button type="button" data-add-comment="" data-line={line} data-side={side} aria-label={`Add a dashboard comment on ${side === "L" ? "old" : "new"} line ${line}`}
-      className="absolute left-0.5 top-0.5 flex h-4 w-4 items-center justify-center rounded bg-[#4f46e5] text-[0.6875rem] font-bold leading-none text-white opacity-0 group-hover:opacity-100 focus:opacity-100 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500">
-      +
-    </button>
-  );
-}
-
-/** The dashboard comments hanging under a line (or two lines, side by side). The data attribute lets the comment box be placed after them. */
-function NoteRows({ threads, ctx, now, cols }: { threads: NoteThread[]; ctx: NoteCtx; now: number; cols: number }) {
-  return (
-    <tr data-line-comments="">
-      <td colSpan={cols} className="bg-white px-4 py-3 font-sans">
-        <div className="max-w-3xl space-y-4 rounded-lg border border-indigo-100 bg-indigo-50/40 p-3">
-          <p className="text-xs text-slate-500">Dashboard {threads.length === 1 ? "comment" : "comments"} · only visible here, not on GitHub</p>
-          {threads.map((t) => <NoteThreadCard key={t.id} pullRequestId={ctx.id} thread={t} canComment={ctx.canComment} now={now} headSha={ctx.headSha} />)}
-        </div>
-      </td>
-    </tr>
-  );
-}
-
-function Threads({ placed, now, cols }: { placed: Placement["byLine"] extends Map<number, infer T> ? T : never; now: number; cols: number }) {
-  return (
-    <tr data-line-comments="">
-      <td colSpan={cols} className="bg-slate-50 px-4 py-3">
-        <div className="space-y-2">
-          {placed.map((t) => (
-            <section key={t.rootId} aria-label={`Review thread on line ${t.location.line ?? ""}`} className="overflow-hidden rounded-lg border border-slate-200 bg-white">
-              {t.location.startLine && t.location.line && t.location.startLine !== t.location.line ? <p className="border-b border-slate-100 px-4 py-1.5 text-xs text-slate-500">Lines {t.location.startLine}–{t.location.line}</p> : null}
-              <ThreadComments thread={t} now={now} />
-            </section>
-          ))}
-        </div>
-      </td>
-    </tr>
-  );
-}
-
-function lineId(anchor: string, l: DiffLine): string | undefined {
-  if (l.kind === "del" && l.oldNo !== null) return `${anchor}L${l.oldNo}`;
-  if (l.newNo !== null) return `${anchor}R${l.newNo}`;
-  return undefined;
-}
-
-function Unified({ anchor, lines, placement, lang, now, notes }: { anchor: string; lines: DiffLine[]; placement: Placement; lang: string | null; now: number; notes: NoteCtx }) {
-  return (
-    <table className="w-full table-fixed border-collapse font-mono text-xs leading-5">
-      <caption className="sr-only">Unified diff</caption>
-      <colgroup><col className="w-12" /><col className="w-12" /><col /></colgroup>
-      <tbody>
-        {lines.map((l, i) => (
-          <FragmentRows key={i}>
-            <tr id={lineId(anchor, l)} className={`group ${ROW[l.kind]}`}>
-              {l.kind === "hunk" || l.kind === "note" ? (
-                <td colSpan={3} className="px-3 py-0.5 whitespace-pre-wrap break-all">{l.text}</td>
-              ) : (
-                <>
-                  <td className={NUM} aria-label={l.oldNo !== null ? `old line ${l.oldNo}` : undefined}>{notes.canAdd && l.kind === "del" && l.oldNo !== null && <AddButton line={l.oldNo} side="L" />}{l.oldNo ?? ""}</td>
-                  <td className={NUM} aria-label={l.newNo !== null ? `new line ${l.newNo}` : undefined}>{notes.canAdd && l.kind !== "del" && l.newNo !== null && <AddButton line={l.newNo} side="R" />}{l.newNo ?? ""}</td>
-                  <td className="whitespace-pre-wrap break-all px-3">
-                    <span className="select-none text-slate-500" aria-hidden="true">{MARK[l.kind]}</span>
-                    <span className="sr-only">{l.kind === "add" ? "added: " : l.kind === "del" ? "removed: " : ""}</span>
-                    <Code text={l.text} lang={lang} />
-                  </td>
-                </>
-              )}
-            </tr>
-            {placement.byLine.get(i) && <Threads placed={placement.byLine.get(i)!} now={now} cols={3} />}
-            {(() => {
-              const key = lineKey(l);
-              const here = key ? notes.place.byKey.get(key) : undefined;
-              return here ? <NoteRows threads={here} ctx={notes} now={now} cols={3} /> : null;
-            })()}
-          </FragmentRows>
-        ))}
-      </tbody>
-    </table>
-  );
-}
-
-function Split({ anchor, lines, placement, lang, now, notes }: { anchor: string; lines: DiffLine[]; placement: Placement; lang: string | null; now: number; notes: NoteCtx }) {
-  const rows = toSplitRows(lines);
-  const cell = (l: DiffLine | null, side: "L" | "R") => {
-    if (!l) return [<td key="n" className={`${NUM} bg-slate-50`} />, <td key="c" className="bg-slate-50" />];
-    const no = side === "L" ? l.oldNo : l.newNo;
-    const tone = l.kind === "add" ? ROW.add : l.kind === "del" ? ROW.del : "";
-    // The button goes on a removed line (old side) and on an added or unchanged line (new side); an unchanged line shows on both sides, so only its new side gets one.
-    const add = notes.canAdd && no !== null && ((side === "L" && l.kind === "del") || (side === "R" && l.kind !== "del"));
-    return [
-      <td key="n" className={`${NUM} ${tone}`}>{add && <AddButton line={no!} side={side} />}{no ?? ""}</td>,
-      <td key="c" className={`whitespace-pre-wrap break-all px-2 ${tone}`}><span className="sr-only">{l.kind === "add" ? "added: " : l.kind === "del" ? "removed: " : ""}</span><Code text={l.text} lang={lang} /></td>,
-    ];
-  };
-  return (
-    <table className="w-full table-fixed border-collapse font-mono text-xs leading-5">
-      <caption className="sr-only">Side-by-side diff: removed lines on the left, added lines on the right</caption>
-      <colgroup><col className="w-12" /><col /><col className="w-12" /><col /></colgroup>
-      <tbody>
-        {rows.map((r, i) => (
-          <FragmentRows key={i}>
-            {r.hunk || r.note ? (
-              <tr className={ROW[r.hunk ? "hunk" : "note"]}><td colSpan={4} className="px-3 py-0.5 whitespace-pre-wrap break-all">{(r.hunk ?? r.note)!.text}</td></tr>
-            ) : (
-              <tr className="group" id={r.right ? lineId(anchor, r.right) : r.left ? lineId(anchor, r.left) : undefined}>
-                {cell(r.left, "L")}
-                {cell(r.right, "R")}
-              </tr>
-            )}
-            {(() => {
-              const here = [...(r.leftIndex !== null ? placement.byLine.get(r.leftIndex) ?? [] : []), ...(r.rightIndex !== null && r.rightIndex !== r.leftIndex ? placement.byLine.get(r.rightIndex) ?? [] : [])];
-              return here.length > 0 ? <Threads placed={here} now={now} cols={4} /> : null;
-            })()}
-            {(() => {
-              const keys = [r.left && r.left.kind === "del" ? lineKey(r.left) : null, r.right ? lineKey(r.right) : null].filter((k): k is string => k !== null);
-              const mine = keys.flatMap((k) => notes.place.byKey.get(k) ?? []);
-              return mine.length > 0 ? <NoteRows threads={mine} ctx={notes} now={now} cols={4} /> : null;
-            })()}
-          </FragmentRows>
-        ))}
-      </tbody>
-    </table>
-  );
-}
-
-function FragmentRows({ children }: { children: React.ReactNode }) {
-  return <>{children}</>;
-}
-
-function Tree({ nodes, q, params, from }: { nodes: TreeNode[]; q: string; params: FilesParams; from: string }) {
-  void q;
-  void params;
-  void from;
-  return (
-    <ul className="space-y-0.5 text-sm">
-      {nodes.map((n) =>
-        n.file ? (
-          <li key={n.path}>
-            <a href={`#${n.file.anchor}`} className="flex items-center gap-1.5 rounded px-1.5 py-0.5 text-slate-700 hover:bg-slate-100 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500">
-              <FileText size={14} aria-hidden="true" className="shrink-0 text-slate-400" />
-              <span className="min-w-0 break-all">{n.name}</span>
-            </a>
-          </li>
-        ) : (
-          <li key={n.path}>
-            <details open>
-              <summary className="flex cursor-pointer items-center gap-1.5 rounded px-1.5 py-0.5 text-slate-600 hover:bg-slate-100">
-                <Folder size={14} aria-hidden="true" className="shrink-0 text-slate-400" />
-                <span className="break-all">{n.name}</span>
-              </summary>
-              <div className="ml-3 border-l border-slate-200 pl-1.5">
-                <Tree nodes={n.children} q={q} params={params} from={from} />
-              </div>
-            </details>
-          </li>
-        )
-      )}
-    </ul>
-  );
-}
-
-export default function FilesView({ id, data, params, from, now, notes }: { id: number; data: FilesData; params: FilesParams; from: string | null; now: number; notes?: NotesView | null }) {
+export default function FilesView({ id, data, params, from, now, notes, docsRepo = null }: { id: number; data: FilesData; params: FilesParams; from: string | null; now: number; notes?: NotesView | null; /** GitHub's id of the repository, when its documents can be opened in GitHub Docs (never for a fork: the files are in another repository) */ docsRepo?: string | null }) {
   const fromValue = fromForView(viewForFrom(from));
   const q = (over: Partial<FilesParams> = {}) => `/prism/pull-requests/${id}/files?${filesQuery(fromValue, params, over)}`;
   const { files, complete } = data.list;
@@ -269,7 +92,7 @@ export default function FilesView({ id, data, params, from, now, notes }: { id: 
       ) : (
         <div className="grid gap-4 lg:grid-cols-[18rem_minmax(0,1fr)]">
           <nav aria-label="Changed files" className="max-h-[70vh] overflow-auto rounded-xl bg-white p-2 shadow-sm lg:sticky lg:top-4 lg:self-start">
-            <Tree nodes={buildTree(shown)} q={params.q} params={params} from={fromValue} />
+            <FileTree nodes={buildTree(shown)} />
           </nav>
           <div className="min-w-0 space-y-4">
             {shown.map((f) => {
@@ -277,15 +100,15 @@ export default function FilesView({ id, data, params, from, now, notes }: { id: 
               const body = parsed && !withheld ? parsed : null;
               const threads = threadsByPath.get(f.path) ?? [];
               const placement = body ? placeThreads(body.lines, threads) : placeThreads([], threads);
-              const notePlace = placeNotes(body?.lines ?? [], notesByPath.get(f.path) ?? []);
+              const notePlace = placeNotes(body?.lines ?? [], notesByPath.get(f.path) ?? [], data.headSha);
               const canAdd = !!notes?.canComment && !!body && body.lines.length > 0;
               const noteCtx: NoteCtx = { id, place: notePlace, canAdd, headSha: notes?.headSha ?? null, canComment: !!notes?.canComment };
               const diffTable = !body ? null : params.view === "split" ? <Split anchor={f.anchor} lines={body.lines} placement={placement} lang={languageForPath(f.path)} now={now} notes={noteCtx} /> : <Unified anchor={f.anchor} lines={body.lines} placement={placement} lang={languageForPath(f.path)} now={now} notes={noteCtx} />;
               return (
-                <FileSection key={f.anchor} file={f} threads={threads.length}>
+                <FileSection key={f.anchor} file={f} threads={threads.length} docs={docsRepo && data.headSha && f.status !== "removed" && fileKind(f.path) === "markdown" ? docHref(docsRepo, f.path, "", data.headSha) : null}>
                   {body && body.lines.length > 0 && (
                     <div className="overflow-x-auto">
-                      {canAdd ? <LineCommentLayer pullRequestId={id} path={f.path} columns={params.view === "split" ? 4 : 3}>{diffTable}</LineCommentLayer> : diffTable}
+                      {canAdd ? <LineCommentLayer pullRequestId={id} path={f.path} headSha={data.headSha} columns={params.view === "split" ? 4 : 3}>{diffTable}</LineCommentLayer> : diffTable}
                     </div>
                   )}
                   {body?.truncated && <Note>Only the first {lineCount} lines of this diff are shown.</Note>}
@@ -299,7 +122,7 @@ export default function FilesView({ id, data, params, from, now, notes }: { id: 
                   {!f.patch && <Note>{noDiffText(f)}</Note>}
                   {notePlace.notPlaced.length > 0 && (
                     <div className="space-y-3 border-t border-slate-200 bg-slate-50 px-4 py-3">
-                      <p className="text-xs font-medium text-slate-600">Dashboard comments not shown on a line (that line is not in the diff shown here)</p>
+                      <p className="text-xs font-medium text-slate-600">Dashboard comments not shown on a line (the line is not in the diff shown here, or the comment was written on an earlier commit)</p>
                       {notePlace.notPlaced.map((t) => <NoteThreadCard key={t.id} pullRequestId={id} thread={t} canComment={!!notes?.canComment} now={now} headSha={notes?.headSha ?? null} showLocation />)}
                     </div>
                   )}
@@ -351,23 +174,6 @@ export default function FilesView({ id, data, params, from, now, notes }: { id: 
   );
 }
 
-/**
- * Which files are rendered now and which wait for a click: a file with more than LARGE_FILE_LINES diff lines, or one that would push the page past
- * RENDER_BUDGET_LINES, is withheld unless it was asked for with `show`. Pure; computed before rendering.
- */
-export function planRender(files: ChangedFile[], show: string[]): Map<string, { parsed: ReturnType<typeof parsePatch> | null; lineCount: number; withheld: boolean }> {
-  let budget = RENDER_BUDGET_LINES;
-  const out = new Map<string, { parsed: ReturnType<typeof parsePatch> | null; lineCount: number; withheld: boolean }>();
-  for (const f of files) {
-    const parsed = f.patch ? parsePatch(f.patch) : null;
-    const lineCount = parsed?.lines.length ?? 0;
-    const withheld = parsed !== null && !show.includes(f.anchor) && (lineCount > LARGE_FILE_LINES || lineCount > budget);
-    if (parsed && !withheld) budget -= lineCount;
-    out.set(f.anchor, { parsed, lineCount, withheld });
-  }
-  return out;
-}
-
 function noDiffText(f: ChangedFile): string {
   if (f.patchDropped) return "The diff of this file is too large for PRISM to show.";
   if (f.status === "renamed" && f.additions === 0 && f.deletions === 0) return "Renamed without changes.";
@@ -379,7 +185,7 @@ function Note({ children }: { children: React.ReactNode }) {
   return <p className="px-4 py-3 text-sm text-slate-600">{children}</p>;
 }
 
-function FileSection({ file, threads, children }: { file: ChangedFile; threads: number; children: React.ReactNode }) {
+function FileSection({ file, threads, docs, children }: { file: ChangedFile; threads: number; docs: string | null; children: React.ReactNode }) {
   const Icon = file.status === "added" ? FilePlus : file.status === "removed" ? FileMinus : FileCode;
   return (
     <section id={file.anchor} aria-label={`Changes to ${file.path}`} className="scroll-mt-4 overflow-hidden rounded-xl border border-slate-200 bg-white">
@@ -390,6 +196,7 @@ function FileSection({ file, threads, children }: { file: ChangedFile; threads: 
           {file.path}
         </span>
         <span className={`rounded-full px-2 py-0.5 text-xs ${STATUS_TONE[file.status]}`}>{STATUS_LABEL[file.status]}</span>
+        {docs && <Link href={docs} aria-label={`Open ${file.path} in GitHub Docs`} className="rounded text-xs text-indigo-700 hover:underline focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500">Open in GitHub Docs</Link>}
         <span className="ml-auto flex gap-2 text-xs"><span className="text-emerald-700">+{file.additions}</span><span className="text-red-700">−{file.deletions}</span></span>
         {threads > 0 && <span className="text-xs text-slate-500">{threads} {threads === 1 ? "thread" : "threads"}</span>}
       </header>

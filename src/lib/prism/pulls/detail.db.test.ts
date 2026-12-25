@@ -117,6 +117,13 @@ describe("loadCommits: authorize first, then cache, then GitHub", () => {
     expect(gh.restPaths.length).toBe(before);
     expect(gh.tokenRequests.every((t) => JSON.stringify(t.permissions) === JSON.stringify({ metadata: "read", pull_requests: "read", checks: "read", statuses: "read" }))).toBe(true);
   });
+  it("says the list is incomplete when GitHub counts more commits than it listed", async () => {
+    await prisma.prismPullRequest.update({ where: { id: aId }, data: { commitCount: 2 } });
+    expect(await loadCommits(me.id, aId, deps())).toMatchObject({ ok: true, commits: { complete: true } });
+    clearCommitCache();
+    await prisma.prismPullRequest.update({ where: { id: aId }, data: { commitCount: 300 } });
+    expect(await loadCommits(me.id, aId, deps())).toMatchObject({ ok: true, commits: { complete: false } });
+  });
   it("a force push (new head commit) is never answered with the old list", async () => {
     await loadCommits(me.id, aId, deps());
     await prisma.prismPullRequest.update({ where: { id: aId }, data: { headSha: sha("c") } });

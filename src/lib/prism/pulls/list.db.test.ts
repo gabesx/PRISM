@@ -135,6 +135,25 @@ describe("tabs, counts, filters, search, sort and pages", () => {
     expect((await list("\u0001")).total).toBe(3);
     expect(await prisma.prismPullRequest.count()).toBe(7); // nothing was dropped
   });
+  it("finds text with _ or % in it literally: the character itself, not any character", async () => {
+    await add(A, 5, { title: "Bump fix_login to 50%", headRefName: "fix_login" });
+    await add(A, 6, { title: "Bump fixXlogin to 500", headRefName: "fixXlogin" });
+    expect(nums(await list("fix_login"))).toEqual([5]);
+    expect(nums(await list("50%"))).toEqual([5]);
+    expect(nums(await list("in:title fix_log"))).toEqual([5]);
+  });
+  it("label: and done-by: compare whole names, and _ or % in them is not a wildcard", async () => {
+    await add(A, 5, { title: "Labelled", labels: { nodes: [{ name: "needs_qa", color: null }] } });
+    await add(A, 6, { title: "Other", labels: { nodes: [{ name: "needsXqa", color: null }] } });
+    expect(nums(await list("label:needs_qa"))).toEqual([5]);
+    expect((await list("label:%")).total).toBe(0);
+    expect((await list("done-by:%")).total).toBe(0);
+  });
+  it("the team section follows the search too", async () => {
+    await prisma.prismGithubConnection.create({ data: { userId: me.id, githubUserId: BigInt(777), githubLogin: "Zed", accessTokenEnc: "x" } });
+    expect((await list("", { view: "review-requests" })).teamRequested.map((i) => i.title)).toEqual(["Charlie work"]);
+    expect((await list("author:nobody", { view: "review-requests" })).teamRequested).toEqual([]);
+  });
   it("reports unsupported search parts and ignores them (the rest of the search still applies)", async () => {
     const r = await list("frobnicate:yes author:alice");
     expect(r.query.errors.map((e) => e.token)).toEqual(["frobnicate:yes"]);

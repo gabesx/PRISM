@@ -1,11 +1,15 @@
 import { EmptyState } from "@/components/prism/EmptyState";
 import Link from "next/link";
 import { IDENTITY_MESSAGES } from "@/lib/prism/pulls/messages";
-import { VIEW_PATHS, VIEW_TITLES } from "@/lib/prism/pulls/http";
+import { withoutState } from "@/lib/prism/pulls/search";
+import { MAX_EXPORT_ROWS, VIEW_PATHS, VIEW_TITLES } from "@/lib/prism/pulls/http";
 import type { Facets, Freshness, ListResult } from "@/lib/prism/pulls/list";
 import PrRow from "./PrRow";
 import PrToolbar from "./PrToolbar";
-import { timeAgo } from "./format";
+import SavedViews from "./SavedViews";
+import SearchHelp from "./SearchHelp";
+import type { SavedView } from "@/lib/prism/pulls/savedViews";
+import { timeAgo } from "@/lib/prism/time";
 
 // The pull request list page (all four views share it). Server-rendered: tabs, pagination and every state are plain links and text.
 
@@ -41,7 +45,7 @@ function FreshnessNotice({ freshness, now }: { freshness: Freshness; now: number
 
 function Pagination({ basePath, q, tab, page, perPage, total }: { basePath: string; q: string; tab: string; page: number; perPage: number; total: number }) {
   const pages = Math.max(1, Math.ceil(total / perPage));
-  if (pages <= 1) return null;
+  if (pages <= 1 || page > pages) return null;
   const href = (p: number) => {
     const s = new URLSearchParams();
     if (q) s.set("q", q);
@@ -63,17 +67,20 @@ function Pagination({ basePath, q, tab, page, perPage, total }: { basePath: stri
   );
 }
 
-export default function PrList({ result, facets, now }: { result: ListResult; facets: Facets; now: number }) {
+export default function PrList({ result, facets, saved = [], now }: { result: ListResult; facets: Facets; saved?: SavedView[]; now: number }) {
   const basePath = VIEW_PATHS[result.view];
   const q = result.query;
   const tabLink = (tab: "open" | "closed") => {
     const s = new URLSearchParams();
-    if (result.queryText) s.set("q", result.queryText);
+    // A state in the search (state:open, is:merged) wins over the tab, so the OTHER tab's link leaves it out: otherwise clicking it would change nothing.
+    const text = tab === result.tab ? result.queryText : withoutState(result.queryText);
+    if (text) s.set("q", text);
     if (tab === "closed") s.set("tab", "closed");
     return s.toString() ? `${basePath}?${s}` : basePath;
   };
   const tabCls = (on: boolean) => `flex items-center gap-2 border-b-2 px-3 py-2.5 text-sm focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 ${on ? "border-indigo-600 font-medium text-slate-900" : "border-transparent text-slate-600 hover:text-slate-900"}`;
   const noItems = result.items.length === 0;
+  const exportHref = `/api/prism/pull-requests/export?${new URLSearchParams({ view: result.view, tab: result.tab, ...(result.queryText ? { q: result.queryText } : {}) })}`;
   return (
     <div className="space-y-4">
       <div>
@@ -87,6 +94,10 @@ export default function PrList({ result, facets, now }: { result: ListResult; fa
         <>
           <FreshnessNotice freshness={result.freshness} now={now} />
           <PrToolbar basePath={basePath} q={result.queryText} tab={result.tab} facets={facets} />
+          <div className="grid items-start gap-3 sm:grid-cols-2">
+            <SavedViews view={result.view} q={result.queryText} tab={result.tab} saved={saved} />
+            <SearchHelp />
+          </div>
           {q.errors.length > 0 && (
             <Notice tone="warn" title="Part of the search was not understood and was ignored.">
               <ul className="list-disc pl-5">
@@ -111,8 +122,17 @@ export default function PrList({ result, facets, now }: { result: ListResult; fa
                 <Link href={tabLink("closed")} className={tabCls(result.tab === "closed")} aria-current={result.tab === "closed" ? "page" : undefined}>
                   Closed <span className="rounded-full bg-slate-100 px-2 py-0.5 text-xs text-slate-700">{result.counts.closed}</span>
                 </Link>
+                {result.total > 0 && (
+                  <a href={exportHref} download className="ml-auto rounded px-2 py-1 text-sm text-indigo-700 hover:underline focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500">
+                    Export CSV{result.total > MAX_EXPORT_ROWS ? ` (first ${MAX_EXPORT_ROWS.toLocaleString("en-US")})` : ""}
+                  </a>
+                )}
               </div>
-              {noItems ? (
+              {noItems && result.total > 0 ? (
+                <p className="px-4 py-10 text-center text-sm text-slate-500">
+                  There is no page {result.page}. <Link href={tabLink(result.tab)} className="text-indigo-700 hover:underline">Go to the first page</Link>
+                </p>
+              ) : noItems ? (
                 <p className="px-4 py-10 text-center text-sm text-slate-500">
                   {result.queryText || result.counts.open + result.counts.closed > 0 ? "No pull requests match this search." : result.freshness.state === "none" || result.freshness.state === "fresh" ? "There are no pull requests in your repositories yet." : "No pull requests to show yet."}
                 </p>
@@ -129,12 +149,13 @@ export default function PrList({ result, facets, now }: { result: ListResult; fa
           {result.view === "review-requests" && result.teamRequested.length > 0 && result.identity?.status === "linked" && (
             <section aria-label="Requested from a team" className="overflow-hidden rounded-xl bg-white shadow-sm">
               <h2 className="border-b border-slate-200 px-4 py-3 text-sm font-semibold text-slate-800">Requested from a team</h2>
-              <p className="px-4 pt-3 text-xs text-slate-500">These open pull requests ask a team for review. PRISM cannot tell which teams you belong to, so they are listed apart rather than counted as yours.</p>
+              <p className="px-4 pt-3 text-xs text-slate-500">These open pull requests ask a team for review. PRISM cannot tell which teams you belong to, so they are listed apart rather than counted as yours. The search applies to them too.</p>
               <ul className="divide-y divide-slate-100">
                 {result.teamRequested.map((item) => (
                   <PrRow key={item.id} item={item} view={result.view} now={now} />
                 ))}
               </ul>
+              {result.teamRequestedMore && <p className="border-t border-slate-100 px-4 py-3 text-xs text-slate-500">Only the first {result.teamRequested.length} are shown. Narrow the search to see others.</p>}
             </section>
           )}
         </>
