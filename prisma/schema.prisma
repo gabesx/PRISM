@@ -24,10 +24,14 @@ model User {
   prismGithubConnection   PrismGithubConnection?
   prismExecutorPerson     PrismExecutorPerson?   @relation("PrismExecutorAccount")
   prismExecutorSet        PrismPrExecutor[]      @relation("PrismExecutorAssigner")
-  prismNotes              PrismPrNote[]
+  prismNotes              PrismPrNote[]          @relation("PrismNoteAuthor")
   prismMentions           PrismPrNoteMention[]
   prismNotifications      PrismNotification[]    @relation("PrismNotificationRecipient")
   prismNotificationsActed PrismNotification[]    @relation("PrismNotificationActor")
+  prismNotesResolved      PrismPrNote[]          @relation("PrismNoteResolver")
+  prismPrSeen             PrismPrSeen[]
+  prismSavedViews         PrismSavedView[]
+  prismDocEntries         PrismDocEntry[]
 
   @@map("users")
 }
@@ -194,6 +198,7 @@ model PrismPullRequest {
   executor      PrismPrExecutor?
   notes         PrismPrNote[]
   notifications PrismNotification[]
+  seen          PrismPrSeen[]
 
   @@unique([repositoryId, number])
   @@index([repositoryId, state, updatedAtSrc])
@@ -275,7 +280,7 @@ model PrismPrNote {
   mentions      PrismPrNoteMention[]
   notifications PrismNotification[]
   authorId      Int?                 @map("author_id")
-  author        User?                @relation(fields: [authorId], references: [id], onDelete: SetNull)
+  author        User?                @relation("PrismNoteAuthor", fields: [authorId], references: [id], onDelete: SetNull)
   body          String
   // Where a top-level comment sits in the diff (Files changed tab): file path, line number and side (L = removed/old line, R = added or unchanged/new line),
   // and the head commit the diff was at. All three of path/line/side are set together, or none (a general comment). Replies carry none: they follow their parent.
@@ -286,6 +291,10 @@ model PrismPrNote {
   createdAt     DateTime             @default(now()) @map("created_at")
   editedAt      DateTime?            @map("edited_at")
   deletedAt     DateTime?            @map("deleted_at")
+  // A thread is resolved on its top-level comment; replies carry nothing. Cleared when the thread is reopened.
+  resolvedAt    DateTime?            @map("resolved_at")
+  resolvedById  Int?                 @map("resolved_by_id")
+  resolvedBy    User?                @relation("PrismNoteResolver", fields: [resolvedById], references: [id], onDelete: SetNull)
 
   @@index([pullRequestId, createdAt])
   @@index([parentId])
@@ -306,25 +315,82 @@ model PrismPrNoteMention {
   @@map("prism_pr_note_mentions")
 }
 
-// The bell: one row per thing a person should be told about (they were @mentioned in a dashboard comment, or someone replied to their comment). Holds no text:
-// the excerpt is read from the comment when shown, and only while the person can still open the pull request.
+// The bell: one row per thing a person should be told about (a dashboard comment that mentions or answers them, or something that happened to a pull request:
+// then there is no comment and noteId is null). Holds no text: the excerpt is read from the comment when shown, and only while the person can still open the
+// pull request. dedupeKey names the event, so writing the same event twice tells the person once; rows without a key are never deduplicated.
 model PrismNotification {
   id            Int              @id @default(autoincrement())
   userId        Int              @map("user_id")
   user          User             @relation("PrismNotificationRecipient", fields: [userId], references: [id], onDelete: Cascade)
-  kind          String           @db.VarChar(12) // mention | reply
+  kind          String           @db.VarChar(24) // mention | reply | executor | review_requested | checks_failed
   pullRequestId Int              @map("pull_request_id")
   pullRequest   PrismPullRequest @relation(fields: [pullRequestId], references: [id], onDelete: Cascade)
-  noteId        Int              @map("note_id")
-  note          PrismPrNote      @relation(fields: [noteId], references: [id], onDelete: Cascade)
+  noteId        Int?             @map("note_id")
+  note          PrismPrNote?     @relation(fields: [noteId], references: [id], onDelete: Cascade)
+  dedupeKey     String?          @map("dedupe_key") @db.VarChar(120)
   actorId       Int?             @map("actor_id")
   actor         User?            @relation("PrismNotificationActor", fields: [actorId], references: [id], onDelete: SetNull)
   createdAt     DateTime         @default(now()) @map("created_at")
   readAt        DateTime?        @map("read_at")
 
+  @@unique([userId, dedupeKey])
   @@index([userId, readAt, createdAt])
   @@index([noteId])
   @@map("prism_notifications")
+}
+
+// What a person had in front of them when they last opened a pull request. seenUpdatedAtSrc is GitHub's timestamp of the copy they saw, not the time of the
+// visit, so a change that was synchronised after the visit still counts as new. No row = never opened (no "updated" mark).
+model PrismPrSeen {
+  id               Int              @id @default(autoincrement())
+  userId           Int              @map("user_id")
+  user             User             @relation(fields: [userId], references: [id], onDelete: Cascade)
+  pullRequestId    Int              @map("pull_request_id")
+  pullRequest      PrismPullRequest @relation(fields: [pullRequestId], references: [id], onDelete: Cascade)
+  seenUpdatedAtSrc DateTime         @map("seen_updated_at_src") @db.Timestamptz(3)
+  headSha          String?          @map("head_sha") @db.VarChar(64)
+  seenAt           DateTime         @default(now()) @map("seen_at") @db.Timestamptz(3)
+
+  @@unique([userId, pullRequestId])
+  @@index([pullRequestId])
+  @@map("prism_pr_seen")
+}
+
+// A pull request search a person named. Private to them; pinned ones are shown in their sidebar.
+model PrismSavedView {
+  id        Int      @id @default(autoincrement())
+  userId    Int      @map("user_id")
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  name      String   @db.VarChar(80)
+  view      String   @db.VarChar(24) // which list: all | authored | assigned | review-requests
+  query     String   @db.VarChar(500)
+  position  Int      @default(0)
+  pinned    Boolean  @default(false)
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  @@unique([userId, name])
+  @@map("prism_saved_views")
+}
+
+// A document a person opened or pinned in GitHub Docs: a pointer only, never content, private to them. Access is decided by GitHub with the person's own token
+// each time it is opened. No link to PrismRepository on purpose: Docs can open repositories PRISM has not onboarded. locationKey is the SHA-256 (hex) of
+// ref + NUL + path, because path and ref together can exceed PostgreSQL's index row limit.
+model PrismDocEntry {
+  id                 Int       @id @default(autoincrement())
+  userId             Int       @map("user_id")
+  user               User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  repositoryGithubId BigInt    @map("repository_github_id")
+  repoFullName       String    @map("repo_full_name") @db.VarChar(200)
+  path               String    @db.VarChar(1024)
+  ref                String    @default("") @db.VarChar(250) // "" = the default branch
+  locationKey        String    @map("location_key") @db.Char(64)
+  openedAt           DateTime  @default(now()) @map("opened_at") @db.Timestamptz(3)
+  pinnedAt           DateTime? @map("pinned_at") @db.Timestamptz(3)
+
+  @@unique([userId, repositoryGithubId, locationKey])
+  @@index([userId, openedAt])
+  @@map("prism_doc_entries")
 }
 
 model PrismPrReview {
