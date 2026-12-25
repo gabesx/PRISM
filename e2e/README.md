@@ -6,16 +6,18 @@ Playwright tests (`@playwright/test`) plus `axe-core`, run in real Google Chrome
 
 | File | What it checks |
 |---|---|
-| `pages.spec.ts` | page titles (list, settings, every pull request tab); axe-core WCAG 2.0 to 2.2 A/AA on the list, the pull request tabs and settings in light and dark; skip link and Tab order; a focus indicator on every Tab stop; the sidebar resizer; the notifications panel with the keyboard; accessible names |
+| `pages.spec.ts` | page titles (list, settings, every pull request tab); axe-core WCAG 2.0 to 2.2 A/AA on the list, the pull request tabs and settings in light and dark; skip link and Tab order; a focus indicator on every Tab stop; the sidebar resizer; the notifications panel with the keyboard (focus in, tabbing out, Escape); the phone layout; missing pages; accessible names |
 | `zoomImage.spec.ts` | the image overlay (native modal `<dialog>`): focus on open, focus containment, Escape, focus return, inert page behind, zoom keys, button names. The real component is bundled onto a bare page, because images only occur in GitHub documents, which come from the GitHub API |
+| `features.spec.ts` | the notifications page, the quick switcher (Ctrl/Cmd+K, arrows, Enter, Escape, not while writing), pinned and saved views, sidebar counts, that one person never sees another's notifications or views, the seen mark, CSV export, resolving a thread, Insights, and Settings (tab in the address, unsaved changes, checklist, sync runs, retry); axe-core on each new page in light and dark |
+| `docsParts.spec.ts` | GitHub Docs' history, file filter, pin and search. The real components on a bare page with the application's stylesheet, because documents come from the GitHub API |
 | `theme.spec.ts` | the System / Light / Dark control: OS preference before first paint, saved choice, cycling, persistence, live OS following, `color-scheme` |
 | `ime.spec.ts` | Enter during an IME composition (driven through Chrome's `Input.imeSetComposition`) does not pick an @mention; Enter afterwards does. Not an OS input method |
 | `popovers.spec.ts` | the notification and GitHub-account popovers: portalled to `<body>`, fully inside the window and topmost in four layouts (desktop, collapsed sidebar, phone, short window) |
 | `imageSpace.spec.ts` | a picture with a known size reserves its space before it loads (layout shift under 0.001); with no known size nothing is reserved |
 | `csp.spec.ts` | the nonce script policy (`src/proxy.ts`): fresh nonce per request, static policy still enforced, hydration and the theme script with zero violations, a control that proves violations are detected |
-| `seed.ts` | deterministic data: one onboarded repository, an open and a merged pull request, a second person for the @mention picker, `prism.enabled`. Refuses any database host that is not local |
+| `seed.ts` | deterministic data: one onboarded repository, an open and two merged pull requests (one merged a week before the seed runs, for Insights), a second person with a notification and a saved view of their own, thirty notifications of every kind, a pinned view, synchronisation runs and a refresh that was given up on, `prism.enabled` and `prism.sync_enabled`. Refuses any database host that is not local |
 
-Not covered: GitHub Docs pages (they need the GitHub API), real screen readers, real IME input, real Windows High Contrast.
+Not covered: whole GitHub Docs pages (they need the GitHub API), real screen readers, real IME input, real Windows High Contrast.
 
 ## Run locally
 

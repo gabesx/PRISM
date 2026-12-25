@@ -87,4 +87,5 @@ npm run test:db             # needs a throwaway Postgres in DATABASE_URL
 ```
 
 Docker: `docker/Dockerfile.web` builds the standalone server; the app never runs migrations itself.
+The container's health check asks `/api/healthz`, which answers `ok`, or `not ok` (503) when the server cannot reach its database. It needs no identity and says nothing more.
 Further notes: `docs/prism/`.
